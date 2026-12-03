@@ -37,3 +37,21 @@ mobile/android/app/google-services.json
 
 # Temporary files
 backend/tmp/ratelimit/
+
+# Local clean-up / build output
+to_delete/
+mobile/dist/
+backend/tmp/
+backend/uploads/*
+!backend/uploads/.htaccess
+!backend/uploads/.gitignore
+*.swp
+*.swo
+metro*.log
+.env
+*.sqlite
+*.db
+node_modules/
+mobile/dist/
+backend/uploads/
+_to_delete/

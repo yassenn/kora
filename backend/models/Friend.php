@@ -46,6 +46,20 @@ class Friend {
     }
 
     /**
+     * Decline a friend request
+     */
+    public function declineRequest($user_id, $friend_id) {
+        $u1 = min($user_id, $friend_id);
+        $u2 = max($user_id, $friend_id);
+
+        $this->db->query('DELETE FROM friends WHERE user_id1 = :u1 AND user_id2 = :u2 AND status = "pending"');
+        $this->db->bind(':u1', $u1);
+        $this->db->bind(':u2', $u2);
+
+        return $this->db->execute() && $this->db->rowCount() > 0;
+    }
+
+    /**
      * Accept a friend request
      */
     public function acceptRequest($user_id, $friend_id) {
@@ -94,11 +108,10 @@ class Friend {
     public function areFriends($u1, $u2) {
         $id1 = min($u1, $u2);
         $id2 = max($u1, $u2);
-        $this->db->query('SELECT id FROM friends WHERE user_id1 = :u1 AND user_id2 = :u2 AND status = "accepted"');
-        $this->db->bind(':u1', $id1);
-        $this->db->bind(':u2', $id2);
-        $this->db->single();
-        return $this->db->rowCount() > 0;
+        $this->db->query("SELECT id FROM friends WHERE user_id1 = :u1 AND user_id2 = :u2 AND status = 'accepted'");
+        $this->db->bind(':u1', (int)$id1);
+        $this->db->bind(':u2', (int)$id2);
+        return (bool)$this->db->single();
     }
 }
 ?>

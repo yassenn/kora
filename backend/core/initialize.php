@@ -8,7 +8,7 @@ if (file_exists($envFile)) {
         list($name, $value) = explode('=', $line, 2);
         $name = trim($name);
         $value = trim($value);
-        if (!array_key_exists($name, $_SERVER) && !array_key_exists($name, $_ENV)) {
+        if (!array_key_exists($name, $_SERVER) && !array_key_exists($name, $_ENV) && getenv($name) === false) {
             putenv(sprintf('%s=%s', $name, $value));
             $_ENV[$name] = $value;
             $_SERVER[$name] = $value;
@@ -25,21 +25,34 @@ if (getenv('APP_ENV') === 'production') {
     ini_set("display_errors", 0);
 }
 
+// One clock for the whole app. Game times are entered in local time (Terrassa), so "now" must be
+// computed in that zone too — not taken from the DB server's NOW(), which is often UTC.
+date_default_timezone_set(getenv('APP_TIMEZONE') ?: 'Europe/Madrid');
+function koraNow($modify = null) {
+    $d = new DateTime();
+    if ($modify) $d->modify($modify);
+    return $d->format('Y-m-d H:i:s');
+}
+
 // Define App Root
 define('APPROOT', dirname(__DIR__));
 
 // CORS and Security Headers
-$allowedOrigin = getenv('CORS_ALLOWED_ORIGIN') ?: '*';
-if ($allowedOrigin !== '*' && isset($_SERVER['HTTP_ORIGIN']) && $_SERVER['HTTP_ORIGIN'] === $allowedOrigin) {
-    header("Access-Control-Allow-Origin: $allowedOrigin");
-} else if ($allowedOrigin === '*') {
-    header("Access-Control-Allow-Origin: *");
+// Browsers reject `Access-Control-Allow-Origin: *` together with credentials, so cookies only work
+// when CORS_ALLOWED_ORIGIN lists the exact web origin(s) (comma-separated).
+$allowedOrigins = array_filter(array_map('trim', explode(',', getenv('CORS_ALLOWED_ORIGIN') ?: '*')));
+$requestOrigin = $_SERVER['HTTP_ORIGIN'] ?? '';
+if (in_array('*', $allowedOrigins, true)) {
+    header('Access-Control-Allow-Origin: *');
+} elseif ($requestOrigin && in_array($requestOrigin, $allowedOrigins, true)) {
+    header("Access-Control-Allow-Origin: $requestOrigin");
+    header('Access-Control-Allow-Credentials: true');
+    header('Vary: Origin');
 }
-
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS, PUT, DELETE, PATCH');
-header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With');
-header('Access-Control-Allow-Credentials: true');
+header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-OS, X-ANDROID-VERSION');
 header('Content-Type: application/json');
+header('X-Content-Type-Options: nosniff');
 
 // Handle preflight requests globally
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -56,10 +69,9 @@ function sanitizeInput($data) {
             $data[$key] = sanitizeInput($value);
         }
     } else if (is_string($data)) {
-        // Remove tags, trim, and convert special characters
-        $data = trim($data);
-        $data = strip_tags($data);
-        $data = htmlspecialchars($data, ENT_QUOTES, 'UTF-8');
+        // Store plain text: trim and drop markup. Do NOT HTML-encode here — that double-encodes
+        // data ("O'Neil" became "O&#039;Neil"). Encode at output time where HTML is rendered.
+        $data = trim(strip_tags($data));
     }
     return $data;
 }
@@ -124,6 +136,18 @@ function hasContactInfo($text) {
     $socialPattern = '/(@[A-Za-z0-9_]{3,}|whatsapp|telegram|call me|phone)/i';
     
     return preg_match($phonePattern, $text) || preg_match($socialPattern, $text);
+}
+
+/**
+ * Business-rule violations ("game is full", "slot taken") are thrown as DomainException and
+ * returned to the client as 409 with their message. Anything else is logged and hidden.
+ */
+function handleException(Throwable $e) {
+    if ($e instanceof DomainException) {
+        ApiResponse::error($e->getMessage(), $e->getCode() >= 400 && $e->getCode() < 500 ? $e->getCode() : 409);
+    }
+    error_log('[Kora] ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+    ApiResponse::error('Something went wrong on our side. Please try again.', 500);
 }
 
 // Load Config

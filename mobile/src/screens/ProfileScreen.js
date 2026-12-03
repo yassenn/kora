@@ -1,274 +1,160 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, ActivityIndicator, Alert, ScrollView, StyleSheet, TouchableOpacity } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import Button from '../components/Button';
-import { globalStyles, colors } from '../utils/styles';
-import { getUserStats, switchUserRole } from '../services/api';
+import React, { useState, useCallback } from 'react';
+import { View, Text, ScrollView, StyleSheet } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { Card, Avatar, Badge, MenuRow, SectionHeader, Segmented, Button } from '../components/ui';
+import { colors, spacing, type } from '../theme';
+import { getUserStats, getSeries, stopSeries, getRecentCompleted, saveLanguage } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useFeedback } from '../context/FeedbackContext';
+import { useI18n, LANGUAGES } from '../i18n';
+import { capitalize, formatTime, formatDay } from '../utils/format';
+
+const WEEKDAY = { 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat', 7: 'Sun' };
 
 const ProfileScreen = ({ navigation }) => {
+    const { user, logout } = useAuth();
+    const { confirm, showFeedback } = useFeedback();
+    const { t, language, setLanguage } = useI18n();
     const [stats, setStats] = useState(null);
-    const [loading, setLoading] = useState(false);
-    const { user, logout, updateUser } = useAuth();
+    const [series, setSeries] = useState([]);
+    const [recent, setRecent] = useState([]);
 
-    const fetchStats = useCallback(async () => {
+    const load = useCallback(() => {
         if (!user?.id) return;
-        setLoading(true);
-        try {
-            const res = await getUserStats(user.id);
-            if (res && res.success) {
-                setStats(res.data);
-            }
-        } catch (err) {
-            console.error('Failed to fetch stats:', err);
-        } finally {
-            setLoading(false);
-        }
+        getUserStats(user.id).then((r) => r?.success && setStats(r.data)).catch(() => {});
+        getSeries().then((r) => setSeries(r?.data || [])).catch(() => {});
+        getRecentCompleted(user.id).then((r) => setRecent(r?.data || [])).catch(() => {});
     }, [user?.id]);
 
-    useEffect(() => {
-        fetchStats();
-    }, [fetchStats]);
+    useFocusEffect(load);
 
-    const handleLogout = async () => {
-        Alert.alert(
-            'Logout',
-            'Are you sure you want to sign out?',
-            [
-                { text: 'Cancel', style: 'cancel' },
-                { 
-                    text: 'Logout', 
-                    style: 'destructive',
-                    onPress: async () => {
-                        await logout();
-                    }
-                }
-            ]
-        );
+    const changeLanguage = (code) => {
+        setLanguage(code);
+        saveLanguage(code).catch(() => {});
     };
 
-    const handleSwitchRole = async (newRole) => {
+    const handleStopSeries = async (s) => {
+        const ok = await confirm({ title: `${t('common.stop')}: ${s.pitch_name}?`, message: null, confirmLabel: t('common.stop'), destructive: true });
+        if (!ok) return;
         try {
-            const res = await switchUserRole(user.id, newRole);
-            if (res.success) {
-                const updatedUser = { ...user, user_type: newRole };
-                await updateUser(updatedUser);
-                Alert.alert('Success', `Switched to ${newRole.replace('_', ' ')} mode`);
-            } else {
-                Alert.alert('Error', res.message || 'Failed to switch role');
-            }
+            const res = await stopSeries(s.id);
+            showFeedback(res?.message, null, 'info');
+            load();
         } catch (err) {
-            Alert.alert('Error', err.message || 'An unexpected error occurred');
+            showFeedback(err.message, null, 'error');
         }
     };
 
+    const handleLogout = async () => {
+        const ok = await confirm({ title: 'Log out?', message: 'You can log back in any time.', confirmLabel: 'Log out', destructive: true });
+        if (ok) logout();
+    };
+
+    const role = user?.user_type;
+
     return (
-        <SafeAreaView style={globalStyles.container}>
-            <ScrollView contentContainerStyle={globalStyles.content}>
-                <View style={styles.header}>
-                    <View style={styles.avatarLarge}>
-                        <Text style={styles.avatarText}>{user?.username?.charAt(0).toUpperCase()}</Text>
+        <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+            <View style={styles.header}>
+                <Avatar name={user?.username} uri={user?.profile_picture_url} size={80} />
+                <Text style={[type.title, { marginTop: spacing.md }]}>{user?.username}</Text>
+                <Text style={type.caption}>{user?.email}</Text>
+                <Badge label={capitalize((role || 'player').replace('_', ' '))} tone={role === 'admin' ? 'info' : 'primary'} style={{ marginTop: spacing.sm, alignSelf: 'center' }} />
+            </View>
+
+            <Card style={styles.stats}>
+                {[
+                    ['Games', stats?.matches_played ?? 0],
+                    ['Goals', stats?.total_goals ?? 0],
+                    [t('profile.rating'), stats?.avg_rating != null ? `${Number(stats.avg_rating).toFixed(1)}★` : '—'],
+                    [t('profile.reliability'), stats?.reliability != null ? `${stats.reliability}%` : '—'],
+                ].map(([label, value], i) => (
+                    <View key={label} style={[styles.stat, i > 0 && styles.statDivider]}>
+                        <Text style={styles.statValue}>{value}</Text>
+                        <Text style={type.caption} numberOfLines={1}>{label}</Text>
                     </View>
-                    <Text style={styles.username}>{user?.username}</Text>
-                    <Text style={globalStyles.caption}>{user?.email}</Text>
-                    <View style={[globalStyles.badge, { backgroundColor: colors.primary, marginTop: 12, alignSelf: 'center' }]}>
-                        <Text style={globalStyles.badgeText}>{user?.user_type?.replace('_', ' ').toUpperCase()}</Text>
-                    </View>
-                </View>
+                ))}
+            </Card>
 
-                <View style={styles.statsGrid}>
-                    <View style={styles.statCard}>
-                        <Text style={styles.statValue}>{stats?.matches_played || 0}</Text>
-                        <Text style={styles.statLabel}>Matches</Text>
-                    </View>
-                    <View style={styles.statCard}>
-                        <Text style={styles.statValue}>{stats?.total_goals || 0}</Text>
-                        <Text style={styles.statLabel}>Goals</Text>
-                    </View>
-                    <View style={styles.statCard}>
-                        <Text style={styles.statValue}>{stats?.total_assists || 0}</Text>
-                        <Text style={styles.statLabel}>Assists</Text>
-                    </View>
-                </View>
+            {recent.length ? (
+                <>
+                    <SectionHeader title={t('profile.recentGames')} />
+                    <Card padded={false}>
+                        {recent.slice(0, 3).map((m, i) => (
+                            <MenuRow
+                                key={m.id}
+                                icon="star"
+                                label={`${m.pitch_name} · ${formatDay(m.match_date)}`}
+                                onPress={() => navigation.navigate('Matches', { screen: 'RatePlayers', params: { matchId: m.id, organizer: String(m.creator_id) === String(user?.id) } })}
+                                last={i === Math.min(recent.length, 3) - 1}
+                            />
+                        ))}
+                    </Card>
+                </>
+            ) : null}
 
-                <View style={{ marginTop: 20 }}>
-                    <Text style={[globalStyles.subtitle, { marginBottom: 16 }]}>Account Actions</Text>
-                    
-                    {user?.user_type === 'pitch_owner' && (
-                        <TouchableOpacity 
-                            style={styles.menuItem}
-                            onPress={() => navigation.navigate('Manage')}
-                        >
-                            <Text style={styles.menuItemText}>🏟️ Manage My Pitches</Text>
-                            <Text style={styles.chevron}>→</Text>
-                        </TouchableOpacity>
-                    )}
+            <SectionHeader title={t('profile.series')} />
+            <Card padded={!series.length}>
+                {series.length ? (
+                    series.map((s, i) => (
+                        <View key={s.id} style={[styles.seriesRow, i < series.length - 1 && styles.divider]}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={type.bodyStrong} numberOfLines={1}>{s.pitch_name}</Text>
+                                <Text style={type.caption}>
+                                    {WEEKDAY[s.weekday]} · {formatTime(`2000-01-01 ${s.start_time}`)} · {s.match_size} · until {formatDay(s.until_date)}
+                                </Text>
+                            </View>
+                            <Button title={t('common.stop')} variant="ghost" size="sm" fullWidth={false} onPress={() => handleStopSeries(s)} />
+                        </View>
+                    ))
+                ) : (
+                    <Text style={type.caption}>{t('profile.noSeries')}</Text>
+                )}
+            </Card>
 
-                    <TouchableOpacity 
-                        style={styles.menuItem}
-                        onPress={() => navigation.navigate('HomeTab', { screen: 'Notifications' })}
-                    >
-                        <Text style={styles.menuItemText}>🔔 Notifications</Text>
-                        <Text style={styles.chevron}>→</Text>
-                    </TouchableOpacity>
+            <SectionHeader title="Social" />
+            <Card padded={false}>
+                <MenuRow icon="users" label={t('title.friends')} onPress={() => navigation.navigate('HomeTab', { screen: 'Friends' })} />
+                <MenuRow icon="mail" label={t('title.invites')} onPress={() => navigation.navigate('HomeTab', { screen: 'Invitations' })} />
+                <MenuRow icon="bell" label={t('title.notifications')} onPress={() => navigation.navigate('HomeTab', { screen: 'Notifications' })} last />
+            </Card>
 
-                    <TouchableOpacity 
-                        style={styles.menuItem}
-                        onPress={() => navigation.navigate('HomeTab', { screen: 'Invitations' })}
-                    >
-                        <Text style={styles.menuItemText}>✉️ Match Invitations</Text>
-                        <Text style={styles.chevron}>→</Text>
-                    </TouchableOpacity>
+            {role === 'pitch_owner' || role === 'admin' ? (
+                <>
+                    <SectionHeader title="Management" />
+                    <Card padded={false}>
+                        {role === 'pitch_owner' ? (
+                            <>
+                                <MenuRow icon="stadium" label={t('title.myPitches')} onPress={() => navigation.navigate('Manage')} />
+                                <MenuRow icon="wallet" label={t('profile.earnings')} onPress={() => navigation.navigate('Manage', { screen: 'Earnings' })} last />
+                            </>
+                        ) : null}
+                        {role === 'admin' ? <MenuRow icon="shield" label="Admin panel" onPress={() => navigation.navigate('Admin')} last /> : null}
+                    </Card>
+                </>
+            ) : null}
 
-                    {user?.user_type === 'admin' && (
-                        <TouchableOpacity 
-                            style={styles.menuItem}
-                            onPress={() => navigation.navigate('Admin')}
-                        >
-                            <Text style={styles.menuItemText}>🛡️ Admin Control Panel</Text>
-                            <Text style={styles.chevron}>→</Text>
-                        </TouchableOpacity>
-                    )}
-                </View>
+            <SectionHeader title={t('profile.language')} />
+            <Segmented value={language} onChange={changeLanguage} options={LANGUAGES.map((l) => ({ label: l.label, value: l.code }))} />
+            <Text style={[type.caption, { marginTop: spacing.sm }]}>{t('profile.appearance')}</Text>
 
-                <View style={{ marginTop: 30 }}>
-                    <Text style={[globalStyles.subtitle, { marginBottom: 16 }]}>Dev Tools: Switch Role</Text>
-                    <View style={styles.roleSwitcher}>
-                        <TouchableOpacity 
-                            style={[styles.roleButton, user?.user_type === 'player' && styles.activeRole]} 
-                            onPress={() => handleSwitchRole('player')}
-                        >
-                            <Text style={[styles.roleButtonText, user?.user_type === 'player' && styles.activeRoleText]}>Player</Text>
-                        </TouchableOpacity>
-                        
-                        <TouchableOpacity 
-                            style={[styles.roleButton, user?.user_type === 'pitch_owner' && styles.activeRole]} 
-                            onPress={() => handleSwitchRole('pitch_owner')}
-                        >
-                            <Text style={[styles.roleButtonText, user?.user_type === 'pitch_owner' && styles.activeRoleText]}>Owner</Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity 
-                            style={[styles.roleButton, user?.user_type === 'admin' && styles.activeRole]} 
-                            onPress={() => handleSwitchRole('admin')}
-                        >
-                            <Text style={[styles.roleButtonText, user?.user_type === 'admin' && styles.activeRoleText]}>Admin</Text>
-                        </TouchableOpacity>
-                    </View>
-                </View>
-
-                <View style={styles.footer}>
-                    <Button 
-                        title="Sign Out" 
-                        onPress={handleLogout} 
-                        variant="secondary"
-                        style={{ borderColor: colors.danger }}
-                    />
-                    <Text style={[globalStyles.caption, { textAlign: 'center', marginTop: 20 }]}>
-                        Kora Version 1.0.0
-                    </Text>
-                </View>
-            </ScrollView>
-        </SafeAreaView>
+            <SectionHeader title="Account" style={{ marginTop: spacing.lg }} />
+            <Card padded={false}>
+                <MenuRow icon="logout" label="Log out" tone="danger" onPress={handleLogout} last />
+            </Card>
+        </ScrollView>
     );
 };
 
 const styles = StyleSheet.create({
-    header: {
-        alignItems: 'center',
-        paddingVertical: 20,
-    },
-    avatarLarge: {
-        width: 100,
-        height: 100,
-        borderRadius: 50,
-        backgroundColor: colors.lightGray,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: 16,
-    },
-    avatarText: {
-        fontSize: 40,
-        fontWeight: '800',
-        color: colors.primary,
-    },
-    username: {
-        fontSize: 24,
-        fontWeight: '800',
-        color: colors.text,
-        marginBottom: 4,
-    },
-    statsGrid: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        marginVertical: 24,
-    },
-    statCard: {
-        flex: 1,
-        backgroundColor: colors.surface,
-        padding: 16,
-        borderRadius: 16,
-        alignItems: 'center',
-        marginHorizontal: 5,
-        borderWidth: 1,
-        borderColor: colors.lightGray,
-    },
-    statValue: {
-        fontSize: 20,
-        fontWeight: '800',
-        color: colors.primary,
-    },
-    statLabel: {
-        fontSize: 12,
-        color: colors.textSecondary,
-        marginTop: 4,
-    },
-    menuItem: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        backgroundColor: colors.surface,
-        padding: 18,
-        borderRadius: 16,
-        marginBottom: 12,
-    },
-    menuItemText: {
-        fontSize: 16,
-        fontWeight: '600',
-        color: colors.text,
-    },
-    chevron: {
-        fontSize: 18,
-        color: colors.gray,
-    },
-    roleSwitcher: {
-        flexDirection: 'row',
-        backgroundColor: colors.lightGray,
-        padding: 4,
-        borderRadius: 14,
-        justifyContent: 'space-between',
-    },
-    roleButton: {
-        flex: 1,
-        paddingVertical: 10,
-        alignItems: 'center',
-        borderRadius: 10,
-    },
-    activeRole: {
-        backgroundColor: colors.white,
-    },
-    roleButtonText: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: colors.textSecondary,
-    },
-    activeRoleText: {
-        color: colors.primary,
-    },
-    footer: {
-        marginTop: 40,
-        marginBottom: 20,
-    }
+    container: { flex: 1, backgroundColor: colors.background },
+    content: { padding: spacing.lg, paddingBottom: spacing.xxxl, width: '100%', maxWidth: 720, alignSelf: 'center' },
+    header: { alignItems: 'center', paddingVertical: spacing.lg },
+    stats: { flexDirection: 'row', paddingVertical: spacing.md },
+    stat: { flex: 1, alignItems: 'center', paddingHorizontal: 2 },
+    statDivider: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border },
+    statValue: { fontSize: 20, fontWeight: '700', color: colors.text },
+    seriesRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, minHeight: 56 },
+    divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
 });
 
 export default ProfileScreen;

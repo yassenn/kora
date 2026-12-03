@@ -15,26 +15,50 @@ class Database {
     private $stmt;
     private $error;
 
-    public function __construct() {
-        // Set DSN
-        $dsn = 'mysql:host=' . $this->host . ';dbname=' . $this->dbname;
-        $options = array(
-            PDO::ATTR_PERSISTENT => true,
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION
-        );
+    // One connection per request, shared by every model, so a transaction opened in one model
+    // covers queries made through another (e.g. joining a game also authorises the payment).
+    private static $shared = null;
+    private static $txDepth = 0;
+    private static $isSqlite = false;
 
-        // Create PDO instance
-        try {
-            $this->dbh = new PDO($dsn, $this->user, $this->pass, $options);
-        } catch (PDOException $e) {
-            $this->error = $e->getMessage();
-            echo $this->error;
+    public function __construct() {
+        if (self::$shared === null) {
+            // DB_DSN lets the test-suite point at SQLite; production uses MySQL settings.
+            $dsn = getenv('DB_DSN') ?: 'mysql:host=' . $this->host . ';dbname=' . $this->dbname . ';charset=utf8mb4';
+            self::$isSqlite = strpos($dsn, 'sqlite:') === 0;
+            try {
+                self::$shared = self::$isSqlite
+                    ? new PDO($dsn, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION])
+                    : new PDO($dsn, $this->user, $this->pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+                if (self::$isSqlite) {
+                    self::$shared->exec('PRAGMA busy_timeout = 5000');
+                    self::$shared->sqliteCreateFunction('GREATEST', 'max');
+                    self::$shared->sqliteCreateFunction('LEAST', 'min');
+                }
+            } catch (PDOException $e) {
+                // Never print DB details to the client; handleException() returns a generic 500.
+                $this->error = $e->getMessage();
+                throw new RuntimeException('Database connection failed: ' . $this->error);
+            }
         }
+        $this->dbh = self::$shared;
+    }
+
+    public static function isSqlite() { return self::$isSqlite; }
+
+    /** Test-suite only: MySQL syntax the app uses, rewritten for SQLite. */
+    private function portable($sql) {
+        if (!self::$isSqlite) return $sql;
+        $sql = preg_replace('/\s+FOR UPDATE/i', '', $sql);
+        $sql = preg_replace('/DATE_ADD\(([^,]+),\s*INTERVAL\s+(-?[\w.:]+)\s+(MINUTE|HOUR|DAY)\)/i', "datetime($1, '+' || ($2) || ' $3S')", $sql);
+        $sql = preg_replace('/DATE_SUB\(([^,]+),\s*INTERVAL\s+(-?[\w.:]+)\s+(MINUTE|HOUR|DAY)\)/i', "datetime($1, '-' || ($2) || ' $3S')", $sql);
+        $sql = str_ireplace(['NOW()', 'INSERT IGNORE'], ["datetime('now','localtime')", 'INSERT OR IGNORE'], $sql);
+        return $sql;
     }
 
     // Prepare statement with query
     public function query($sql) {
-        $this->stmt = $this->dbh->prepare($sql);
+        $this->stmt = $this->dbh->prepare($this->portable($sql));
     }
 
     // Bind values
@@ -71,12 +95,29 @@ class Database {
     // Get single record as object
     public function single() {
         $this->execute();
-        return $this->stmt->fetch(PDO::FETCH_OBJ);
+        $row = $this->stmt->fetch(PDO::FETCH_OBJ);
+        $this->stmt->closeCursor(); // release the result set so other queries/transactions aren't blocked
+        return $row;
     }
 
     // Get row count
     public function rowCount() {
         return $this->stmt->rowCount();
+    }
+
+    // Transactions (used to make "check then book" atomic)
+    // Nested calls join the outer transaction; only the outermost commit/rollback hits the DB.
+    public function beginTransaction() {
+        if (self::$txDepth++ === 0) $this->dbh->beginTransaction();
+        return true;
+    }
+    public function commit() {
+        if (self::$txDepth > 0 && --self::$txDepth === 0) $this->dbh->commit();
+        return true;
+    }
+    public function rollBack() {
+        self::$txDepth = 0;
+        if ($this->dbh->inTransaction()) $this->dbh->rollBack();
     }
 
     // Get last inserted ID

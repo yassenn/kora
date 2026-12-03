@@ -1,139 +1,145 @@
 <?php
 require_once '../../core/initialize.php';
 
-// Rate Limiting: Max 60 requests per minute
 $ip = $_SERVER['REMOTE_ADDR'];
 if (!RateLimiter::check($_SERVER['SCRIPT_NAME'] . "_$ip", 60, 60)) {
     ApiResponse::error('Too many requests. Please try again later.', 429);
 }
 
-// Instantiate Pitch object
 $pitch = new Pitch();
 $method = $_SERVER['REQUEST_METHOD'];
 
+// Roles allowed to list and manage their own pitches. ('owner' was a typo that locked owners out.)
+const PITCH_MANAGER_ROLES = ['pitch_owner', 'admin'];
+
+/** Pull only the editable fields from the request body. */
+function pitchFields($data) {
+    return [
+        'name' => trim((string)($data['name'] ?? '')),
+        'location' => trim((string)($data['location'] ?? '')),
+        'price_per_hour' => $data['price_per_hour'] ?? null,
+        'contact_number' => isset($data['contact_number']) && $data['contact_number'] !== '' ? trim((string)$data['contact_number']) : null,
+        'opening_hours' => isset($data['opening_hours']) && $data['opening_hours'] !== '' ? trim((string)$data['opening_hours']) : null,
+        'description' => isset($data['description']) ? trim((string)$data['description']) : null,
+        'latitude' => $data['latitude'] ?? null,
+        'longitude' => $data['longitude'] ?? null,
+        'surface' => $data['surface'] ?? null,
+        'is_indoor' => $data['is_indoor'] ?? 0,
+    ];
+}
+
 try {
-    // Determine if requester is admin for data redaction
     $decoded = validateBearerToken();
-    $isAdmin = ($decoded && $decoded->user_type === 'admin');
+    $viewerId = $decoded ? (int)$decoded->user_id : null;
+    $isAdmin = $decoded && $decoded->user_type === 'admin';
 
     switch ($method) {
         case 'GET':
             if (isset($_GET['id'])) {
-                $result = $pitch->getPitchById(intval($_GET['id']), $isAdmin);
-                if ($result) {
-                    ApiResponse::success('Pitch retrieved', $result);
-                } else {
+                $id = intval($_GET['id']);
+                $row = $pitch->getPitchById($id, true);
+                // Pending / denied pitches are only visible to their owner and admins.
+                $isOwner = $row && $viewerId && (int)$row->owner_id === $viewerId;
+                if (!$row || ($row->status !== 'approved' && !$isOwner && !$isAdmin)) {
                     ApiResponse::error('Pitch not found', 404);
                 }
+                if (!$isOwner && !$isAdmin) {
+                    unset($row->contact_number);
+                }
+                $row->images = (new PitchImage())->forPitch($id);
+                ApiResponse::success('Pitch retrieved', $row);
             } elseif (isset($_GET['recent'])) {
-                $limit = isset($_GET['limit']) ? intval($_GET['limit']) : 5;
-                $result = $pitch->getRecentPitches($limit, $isAdmin);
-                ApiResponse::success('Recent pitches retrieved', $result);
+                ApiResponse::success('Recent pitches retrieved', $pitch->getRecentPitches($_GET['limit'] ?? 5));
             } else {
-                $result = $pitch->getPitches(); // getPitches already excludes contact info
-                ApiResponse::success('Pitches retrieved', $result);
+                ApiResponse::success('Pitches retrieved', $pitch->getPitches($viewerId, $isAdmin, $_GET));
             }
             break;
 
         case 'POST':
             $decoded = requireBearerToken();
-            if ($decoded->user_type !== 'admin' && $decoded->user_type !== 'owner') {
-                ApiResponse::error('Unauthorized: Admin or Owner access required', 403);
+            if (!in_array($decoded->user_type, PITCH_MANAGER_ROLES, true)) {
+                ApiResponse::error('Only pitch owners can list pitches. Ask the Kora team to enable your owner account.', 403);
             }
-
-            // Get raw posted data
             $data = getJsonInput();
-
-            if (!$data) {
-                ApiResponse::error('Invalid JSON input', 400);
+            $fields = pitchFields($data);
+            $errors = $pitch->getValidationErrors($fields);
+            if ($errors) {
+                ApiResponse::validationError('Please fix the highlighted fields', $errors);
             }
+            // Owners always submit for review; only admins may create a pitch that is live straight away.
+            $fields['owner_id'] = (int)$decoded->user_id;
+            $fields['status'] = $isAdmin && ($data['status'] ?? '') === 'approved' ? 'approved' : 'pending';
 
-            // Force owner_id to be the authenticated user
-            $data['owner_id'] = $decoded->user_id;
-
-            // Validate status if provided
-            if (isset($data['status'])) Validator::validateEnum($data['status'], ['pending', 'approved', 'denied'], 'status');
-
-            // Validate pitch data
-            $errors = $pitch->getValidationErrors($data);
-            if (!empty($errors)) {
-                ApiResponse::validationError('Pitch creation validation failed', $errors);
-            }
-
-            // Create pitch
-            if ($pitch->addPitch($data)) {
-                ApiResponse::success('Pitch created successfully');
-            } else {
+            $newId = $pitch->addPitch($fields);
+            if (!$newId) {
                 ApiResponse::error('Pitch creation failed', 500);
             }
+            ApiResponse::success($fields['status'] === 'pending' ? 'Pitch submitted for review' : 'Pitch created', ['id' => $newId, 'status' => $fields['status']]);
             break;
 
         case 'PUT':
             $decoded = requireBearerToken();
-            if ($decoded->user_type !== 'admin' && $decoded->user_type !== 'owner') {
-                ApiResponse::error('Unauthorized: Admin or Owner access required', 403);
+            if (!in_array($decoded->user_type, PITCH_MANAGER_ROLES, true)) {
+                ApiResponse::error('Only pitch owners can edit pitches', 403);
             }
-
             $data = getJsonInput();
-            if (!$data || empty($data['id'])) {
-                ApiResponse::error('Pitch ID is required', 400);
+            if (empty($data['id'])) {
+                ApiResponse::validationError('Pitch ID is required');
+            }
+            $existing = $pitch->getPitchById(intval($data['id']), true);
+            $isOwner = $existing && (int)$existing->owner_id === (int)$decoded->user_id;
+            if (!$existing || (!$isOwner && !$isAdmin)) {
+                ApiResponse::error('Pitch not found', 404);
             }
 
-            // Authorization check: User must own the pitch or be an admin
-            $existing_pitch = $pitch->getPitchById($data['id']);
-            if (!$existing_pitch || ($existing_pitch->owner_id != $decoded->user_id && $decoded->user_type !== 'admin')) {
-                ApiResponse::error('Unauthorized to update this pitch', 403);
+            $statusOnly = isset($data['status']) && count(array_diff(array_keys($data), ['id', 'status'])) === 0;
+
+            if ($statusOnly) {
+                // Approving / rejecting is an admin decision. Owners can never set their own status.
+                if (!$isAdmin) {
+                    ApiResponse::error('Only Kora admins can approve or reject pitches', 403);
+                }
+                Validator::validateEnum($data['status'], ['pending', 'approved', 'denied'], 'status');
+                $pitch->updatePitchStatus($existing->id, $data['status']);
+                if ($data['status'] !== $existing->status) {
+                    $msg = $data['status'] === 'approved'
+                        ? "Your pitch \"{$existing->name}\" is live. Players can now book it."
+                        : ($data['status'] === 'denied' ? "Your pitch \"{$existing->name}\" was not approved. Edit it and resubmit." : null);
+                    if ($msg) (new Notification())->addNotification($existing->owner_id, $msg);
+                }
+                ApiResponse::success('Pitch status updated', ['id' => (int)$existing->id, 'status' => $data['status']]);
             }
 
-            if (isset($data['status'])) Validator::validateEnum($data['status'], ['pending', 'approved', 'denied'], 'status');
-
-            $success = false;
-            if (isset($data['status']) && count($data) <= 2) {
-                // Only status is being updated
-                $success = $pitch->updatePitchStatus($data['id'], $data['status']);
-            } else {
-                // Full update
-                $success = $pitch->updatePitch($data['id'], $data);
+            $fields = pitchFields(array_merge((array)$existing, $data));
+            $errors = $pitch->getValidationErrors($fields);
+            if ($errors) {
+                ApiResponse::validationError('Please fix the highlighted fields', $errors);
             }
-
-            if ($success) {
-                ApiResponse::success('Pitch updated successfully');
-            } else {
-                ApiResponse::error('Pitch update failed', 500);
-            }
+            // Editing details keeps an approved pitch live; a rejected pitch goes back into review.
+            $status = $existing->status === 'denied' && !$isAdmin ? 'pending' : $existing->status;
+            $pitch->updatePitch($existing->id, $fields, $status);
+            ApiResponse::success($status === 'pending' && $existing->status === 'denied' ? 'Pitch resubmitted for review' : 'Pitch updated', ['id' => (int)$existing->id, 'status' => $status]);
             break;
 
         case 'DELETE':
             $decoded = requireBearerToken();
-            if ($decoded->user_type !== 'admin' && $decoded->user_type !== 'owner') {
-                ApiResponse::error('Unauthorized: Admin or Owner access required', 403);
-            }
-
             $data = getJsonInput();
-            $id = $data['id'] ?? $_GET['id'] ?? null;
-
-            if (!$id) {
-                ApiResponse::error('Pitch ID is required', 400);
+            $id = intval($data['id'] ?? $_GET['id'] ?? 0);
+            $existing = $id ? $pitch->getPitchById($id, true) : null;
+            $isOwner = $existing && (int)$existing->owner_id === (int)$decoded->user_id;
+            if (!$existing || (!$isOwner && !$isAdmin)) {
+                ApiResponse::error('Pitch not found', 404);
             }
-
-            // Authorization check: User must own the pitch or be an admin
-            $existing_pitch = $pitch->getPitchById($id);
-            if (!$existing_pitch || ($existing_pitch->owner_id != $decoded->user_id && $decoded->user_type !== 'admin')) {
-                ApiResponse::error('Unauthorized to delete this pitch', 403);
+            if ($pitch->hasMatches($id)) {
+                throw new DomainException('Games have been booked on this pitch, so it can’t be deleted. Ask an admin to unlist it instead.');
             }
-
-            if ($pitch->deletePitch($id)) {
-                ApiResponse::success('Pitch deleted successfully');
-            } else {
-                ApiResponse::error('Pitch deletion failed', 500);
-            }
+            $pitch->deletePitch($id);
+            ApiResponse::success('Pitch deleted');
             break;
 
         default:
             ApiResponse::error('Method not allowed', 405);
-            break;
     }
 } catch (Exception $e) {
-    ApiResponse::error('An unexpected error occurred: ' . $e->getMessage(), 500);
+    handleException($e);
 }
-?>

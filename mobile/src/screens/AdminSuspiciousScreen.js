@@ -1,292 +1,137 @@
-import React, { useState, useEffect } from 'react';
-import { 
-    View, 
-    Text, 
-    FlatList, 
-    StyleSheet, 
-    TouchableOpacity, 
-    ActivityIndicator, 
-    ScrollView,
-    Modal,
-    Alert
-} from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import { View, Text, FlatList, StyleSheet, ScrollView, Modal, Pressable, RefreshControl } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Card, Badge, Avatar, Icon, EmptyState, LoadingState, ErrorState } from '../components/ui';
+import { colors, spacing, type, radius } from '../theme';
 import { getSuspiciousUsers, getUserSuspiciousActivity } from '../services/api';
-import { globalStyles } from '../utils/styles';
+import { formatDateTime } from '../utils/format';
+
+// metadata / attempted_data arrive as JSON strings (or already-parsed objects); never crash on bad data.
+const parse = (v) => {
+    if (v && typeof v === 'object') return v;
+    try {
+        return JSON.parse(v || '{}') || {};
+    } catch {
+        return { raw: String(v) };
+    }
+};
+
+const Meta = ({ label, value }) =>
+    value ? (
+        <View style={styles.meta}>
+            <Text style={[type.caption, styles.metaLabel]}>{label}</Text>
+            <Text style={[type.body, { flex: 1 }]} selectable>{value}</Text>
+        </View>
+    ) : null;
 
 const AdminSuspiciousScreen = () => {
-    const [loading, setLoading] = useState(true);
-    const [suspiciousUsers, setSuspiciousUsers] = useState([]);
-    const [selectedUser, setSelectedUser] = useState(null);
-    const [userActivity, setUserActivity] = useState([]);
-    const [loadingActivity, setLoadingActivity] = useState(false);
-    const [showModal, setShowModal] = useState(false);
+    const [users, setUsers] = useState(null);
+    const [error, setError] = useState(null);
+    const [refreshing, setRefreshing] = useState(false);
+    const [selected, setSelected] = useState(null);
+    const [activity, setActivity] = useState(null);
+    const [activityError, setActivityError] = useState(null);
 
-    useEffect(() => {
-        loadSuspiciousUsers();
-    }, []);
-
-    const loadSuspiciousUsers = async () => {
-        setLoading(true);
+    const load = useCallback(async () => {
         try {
             const res = await getSuspiciousUsers();
-            if (res.success) {
-                setSuspiciousUsers(res.data);
-            }
+            setUsers(res?.data || []);
+            setError(null);
         } catch (err) {
-            Alert.alert('Error', 'Failed to load suspicious users');
+            setError(err.message);
         } finally {
-            setLoading(false);
+            setRefreshing(false);
         }
-    };
+    }, []);
 
-    const handleUserPress = async (user) => {
-        setSelectedUser(user);
-        setLoadingActivity(true);
-        setShowModal(true);
+    useEffect(() => { load(); }, [load]);
+
+    const open = async (user) => {
+        setSelected(user);
+        setActivity(null);
+        setActivityError(null);
         try {
             const res = await getUserSuspiciousActivity(user.id);
-            if (res.success) {
-                setUserActivity(res.data);
-            }
+            setActivity(res?.data || []);
         } catch (err) {
-            Alert.alert('Error', 'Failed to load user activity');
-        } finally {
-            setLoadingActivity(false);
+            setActivityError(err.message);
         }
     };
 
-    const renderUserItem = ({ item }) => (
-        <TouchableOpacity 
-            style={styles.userItem} 
-            onPress={() => handleUserPress(item)}
-        >
-            <View>
-                <Text style={styles.username}>{item.username}</Text>
-                <Text style={styles.email}>{item.email}</Text>
-            </View>
-            <View style={styles.flagBadge}>
-                <Text style={styles.flagText}>SUSPICIOUS</Text>
-            </View>
-        </TouchableOpacity>
-    );
-
-    const renderActivityItem = (activity) => {
-        const metadata = JSON.parse(activity.metadata || '{}');
-        const attemptedData = JSON.parse(activity.attempted_data || '{}');
-
-        return (
-            <View key={activity.id} style={styles.activityCard}>
-                <Text style={styles.activityType}>{activity.activity_type}</Text>
-                <Text style={styles.timestamp}>{new Date(activity.created_at).toLocaleString()}</Text>
-                
-                <View style={styles.metaSection}>
-                    <Text style={styles.metaLabel}>Location:</Text>
-                    <Text style={styles.metaValue}>{metadata.geo_location}</Text>
-                </View>
-                <View style={styles.metaSection}>
-                    <Text style={styles.metaLabel}>IP Address:</Text>
-                    <Text style={styles.metaValue}>{activity.ip_address}</Text>
-                </View>
-                <View style={styles.metaSection}>
-                    <Text style={styles.metaLabel}>Device:</Text>
-                    <Text style={styles.metaValue}>{metadata.phone_model || 'Unknown'} ({metadata.os} {metadata.android_version})</Text>
-                </View>
-                <View style={styles.metaSection}>
-                    <Text style={styles.metaLabel}>IMEI:</Text>
-                    <Text style={styles.metaValue}>{metadata.imei_serial}</Text>
-                </View>
-
-                <Text style={styles.dataLabel}>Attempted Data:</Text>
-                <View style={styles.dataContainer}>
-                    <Text style={styles.dataText}>{JSON.stringify(attemptedData, null, 2)}</Text>
-                </View>
-            </View>
-        );
-    };
-
-    if (loading) {
-        return (
-            <View style={styles.centered}>
-                <ActivityIndicator size="large" color="#007AFF" />
-            </View>
-        );
-    }
+    if (error && !users) return <ErrorState message={error} onRetry={load} />;
+    if (!users) return <LoadingState />;
 
     return (
         <View style={styles.container}>
-            <Text style={styles.header}>Suspicious Users</Text>
-            {suspiciousUsers.length === 0 ? (
-                <View style={styles.centered}>
-                    <Text>No suspicious users found.</Text>
-                </View>
-            ) : (
-                <FlatList
-                    data={suspiciousUsers}
-                    renderItem={renderUserItem}
-                    keyExtractor={item => item.id.toString()}
-                    contentContainerStyle={styles.list}
-                />
-            )}
-
-            <Modal
-                visible={showModal}
-                animationType="slide"
-                onRequestClose={() => setShowModal(false)}
-            >
-                <View style={styles.modalContainer}>
-                    <View style={styles.modalHeader}>
-                        <Text style={styles.modalTitle}>
-                            Activity: {selectedUser?.username}
-                        </Text>
-                        <TouchableOpacity onPress={() => setShowModal(false)}>
-                            <Text style={styles.closeButton}>Close</Text>
-                        </TouchableOpacity>
-                    </View>
-
-                    {loadingActivity ? (
-                        <View style={styles.centered}>
-                            <ActivityIndicator size="large" color="#007AFF" />
+            <FlatList
+                data={users}
+                keyExtractor={(item) => String(item.id)}
+                contentContainerStyle={styles.list}
+                refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={colors.primary} colors={[colors.primary]} />}
+                ListHeaderComponent={<Text style={[type.caption, { marginBottom: spacing.md }]}>Accounts flagged for invalid or tampered requests. Tap one to see what they sent.</Text>}
+                renderItem={({ item }) => (
+                    <Card onPress={() => open(item)} accessibilityLabel={`${item.username}, flagged`}>
+                        <View style={styles.row}>
+                            <Avatar name={item.username} size={40} />
+                            <View style={{ flex: 1, marginLeft: spacing.md }}>
+                                <Text style={type.bodyStrong} numberOfLines={1}>{item.username}</Text>
+                                <Text style={type.caption} numberOfLines={1}>{item.email}</Text>
+                            </View>
+                            <Badge label="Flagged" tone="danger" icon="warning" />
                         </View>
+                    </Card>
+                )}
+                ListEmptyComponent={<EmptyState icon="shield" title="All clear" message="No accounts are flagged right now." />}
+            />
+
+            <Modal visible={!!selected} animationType="slide" onRequestClose={() => setSelected(null)}>
+                <SafeAreaView style={styles.container}>
+                    <View style={styles.modalHeader}>
+                        <Text style={[type.headline, { flex: 1 }]} numberOfLines={1}>{selected?.username}</Text>
+                        <Pressable onPress={() => setSelected(null)} accessibilityRole="button" accessibilityLabel="Close" hitSlop={10} style={styles.close}>
+                            <Icon name="close" size={20} color={colors.text} />
+                        </Pressable>
+                    </View>
+                    {activityError ? (
+                        <ErrorState message={activityError} onRetry={() => open(selected)} />
+                    ) : !activity ? (
+                        <LoadingState />
                     ) : (
-                        <ScrollView contentContainerStyle={styles.modalContent}>
-                            {userActivity.map(renderActivityItem)}
+                        <ScrollView contentContainerStyle={styles.list}>
+                            {activity.length ? null : <EmptyState icon="shield" title="No activity recorded" />}
+                            {activity.map((a) => {
+                                const meta = parse(a.metadata);
+                                const attempted = parse(a.attempted_data);
+                                return (
+                                    <Card key={a.id} style={styles.activity}>
+                                        <Text style={[type.bodyStrong, { color: colors.danger }]}>{a.activity_type}</Text>
+                                        <Text style={[type.caption, { marginBottom: spacing.sm }]}>{formatDateTime(a.created_at)}</Text>
+                                        <Meta label="Location" value={meta.geo_location} />
+                                        <Meta label="IP" value={a.ip_address} />
+                                        <Meta label="Device" value={[meta.phone_model, meta.os, meta.android_version].filter(Boolean).join(' · ')} />
+                                        <Text style={[type.caption, { marginTop: spacing.sm, marginBottom: spacing.xs }]}>Attempted data</Text>
+                                        <Text style={styles.code} selectable>{JSON.stringify(attempted, null, 2)}</Text>
+                                    </Card>
+                                );
+                            })}
                         </ScrollView>
                     )}
-                </View>
+                </SafeAreaView>
             </Modal>
         </View>
     );
 };
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: '#F2F2F7',
-        padding: 16,
-    },
-    centered: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    header: {
-        fontSize: 24,
-        fontWeight: 'bold',
-        marginBottom: 16,
-        color: '#1C1C1E',
-    },
-    list: {
-        paddingBottom: 20,
-    },
-    userItem: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        backgroundColor: '#FFF',
-        padding: 16,
-        borderRadius: 12,
-        marginBottom: 12,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.1,
-        shadowRadius: 2,
-        elevation: 2,
-    },
-    username: {
-        fontSize: 18,
-        fontWeight: '600',
-        color: '#1C1C1E',
-    },
-    email: {
-        fontSize: 14,
-        color: '#8E8E93',
-        marginTop: 2,
-    },
-    flagBadge: {
-        backgroundColor: '#FF3B30',
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 6,
-    },
-    flagText: {
-        color: '#FFF',
-        fontSize: 10,
-        fontWeight: 'bold',
-    },
-    modalContainer: {
-        flex: 1,
-        backgroundColor: '#F2F2F7',
-    },
-    modalHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        padding: 16,
-        backgroundColor: '#FFF',
-        borderBottomWidth: 1,
-        borderBottomColor: '#E5E5EA',
-    },
-    modalTitle: {
-        fontSize: 18,
-        fontWeight: 'bold',
-    },
-    closeButton: {
-        color: '#007AFF',
-        fontSize: 16,
-    },
-    modalContent: {
-        padding: 16,
-    },
-    activityCard: {
-        backgroundColor: '#FFF',
-        padding: 16,
-        borderRadius: 12,
-        marginBottom: 16,
-        borderLeftWidth: 4,
-        borderLeftColor: '#FF3B30',
-    },
-    activityType: {
-        fontSize: 16,
-        fontWeight: 'bold',
-        color: '#FF3B30',
-    },
-    timestamp: {
-        fontSize: 12,
-        color: '#8E8E93',
-        marginBottom: 12,
-    },
-    metaSection: {
-        flexDirection: 'row',
-        marginBottom: 4,
-    },
-    metaLabel: {
-        width: 100,
-        fontSize: 13,
-        fontWeight: '600',
-        color: '#1C1C1E',
-    },
-    metaValue: {
-        flex: 1,
-        fontSize: 13,
-        color: '#3A3A3C',
-    },
-    dataLabel: {
-        fontSize: 13,
-        fontWeight: '600',
-        color: '#1C1C1E',
-        marginTop: 12,
-        marginBottom: 6,
-    },
-    dataContainer: {
-        backgroundColor: '#F2F2F7',
-        padding: 8,
-        borderRadius: 6,
-    },
-    dataText: {
-        fontFamily: 'monospace',
-        fontSize: 11,
-        color: '#3A3A3C',
-    }
+    container: { flex: 1, backgroundColor: colors.background },
+    list: { padding: spacing.lg, flexGrow: 1, width: '100%', maxWidth: 720, alignSelf: 'center' },
+    row: { flexDirection: 'row', alignItems: 'center' },
+    modalHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.lg, minHeight: 56, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border, backgroundColor: colors.surface },
+    close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+    activity: { borderLeftWidth: 3, borderLeftColor: colors.danger },
+    meta: { flexDirection: 'row', marginBottom: 2 },
+    metaLabel: { width: 72 },
+    code: { fontFamily: 'Courier', fontSize: 12, color: colors.textSecondary, backgroundColor: colors.surfaceMuted, padding: spacing.sm, borderRadius: radius.sm },
 });
 
 export default AdminSuspiciousScreen;

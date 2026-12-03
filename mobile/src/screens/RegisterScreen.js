@@ -1,163 +1,109 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Alert, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Button from '../components/Button';
 import Logo from '../components/Logo';
-import SelectionModal from '../components/SelectionModal';
-import { globalStyles, colors } from '../utils/styles';
+import { Button, TextField, Segmented } from '../components/ui';
+import { colors, spacing, type } from '../theme';
 import { register } from '../services/api';
+import { useFeedback } from '../context/FeedbackContext';
 
-const USER_TYPES = [
-    { label: 'Player', value: 'player' },
-    { label: 'Organizer', value: 'organizer' },
-    { label: 'Pitch Owner', value: 'pitch_owner' },
+// Players and pitch owners can sign up themselves. Owners' pitches go live only after an admin approves them.
+const ROLES = [
+    { label: 'Play football', value: 'player' },
+    { label: 'List my pitch', value: 'pitch_owner' },
 ];
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const RegisterScreen = ({ navigation }) => {
     const [username, setUsername] = useState('');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
-    const [userType, setUserType] = useState('player');
-    
-    const [roleModalVisible, setRoleModalVisible] = useState(false);
+    const [role, setRole] = useState('player');
+    const [errors, setErrors] = useState({});
     const [loading, setLoading] = useState(false);
+    const { showFeedback } = useFeedback();
+
+    const validate = () => {
+        const next = {};
+        // Mirrors backend rules in models/User.php.
+        if (!/^[A-Za-z0-9_]{3,}$/.test(username.trim())) next.username = '3+ characters: letters, numbers or _';
+        if (!EMAIL_RE.test(email.trim())) next.email = 'Enter a valid email address';
+        if (password.length < 6) next.password = 'At least 6 characters';
+        setErrors(next);
+        return Object.keys(next).length === 0;
+    };
 
     const handleRegister = async () => {
-        if (!username || !email || !password) {
-            Alert.alert('Error', 'Please fill in all fields');
-            return;
-        }
+        if (!validate()) return;
         setLoading(true);
         try {
-            const res = await register({ username, email, password, user_type: userType });
-            if (res && res.success) {
-                Alert.alert('Success', res.message || 'Registration successful! Please login.');
-                navigation.navigate('Login');
-            } else {
-                Alert.alert('Registration Failed', res.message || 'Check your details');
+            const res = await register({ username: username.trim(), email: email.trim(), password, user_type: role });
+            if (res?.success) {
+                showFeedback('Account created', 'Log in to get your verification code.', 'success');
+                navigation.navigate('Login', { email: email.trim() });
             }
-        } catch (error) {
-            Alert.alert('Error', error.message || 'An error occurred during registration');
+        } catch (err) {
+            // Server returns field-level errors on 422.
+            if (err.data && typeof err.data === 'object') setErrors(err.data);
+            else setErrors({ form: err.message });
         } finally {
             setLoading(false);
         }
     };
 
     return (
-        <SafeAreaView style={globalStyles.container}>
-            <ScrollView contentContainerStyle={globalStyles.content}>
-                <View style={styles.header}>
-                    <Logo size={60} />
-                    <Text style={[globalStyles.title, { marginTop: 16, marginBottom: 8 }]}>Join Kora</Text>
-                    <Text style={globalStyles.caption}>Start organizing your soccer matches today</Text>
-                </View>
+        <SafeAreaView style={styles.safe}>
+            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+                <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+                    <View style={styles.brand}>
+                        <Logo size={56} />
+                        <Text style={[type.display, styles.heading]}>Join Kora</Text>
+                        <Text style={[type.body, styles.sub]}>Find a game near you and split the pitch with other players.</Text>
+                    </View>
 
-                <View style={globalStyles.inputContainer}>
-                    <Text style={globalStyles.inputLabel}>Username</Text>
-                    <TextInput
-                        style={globalStyles.input}
-                        placeholder="Choose a username"
-                        value={username}
-                        onChangeText={setUsername}
-                        placeholderTextColor={colors.gray}
-                    />
-                </View>
+                    {errors.form ? (
+                        <View style={styles.formError} accessibilityRole="alert">
+                            <Text style={[type.caption, { color: colors.danger }]}>{errors.form}</Text>
+                        </View>
+                    ) : null}
 
-                <View style={globalStyles.inputContainer}>
-                    <Text style={globalStyles.inputLabel}>Email</Text>
-                    <TextInput
-                        style={globalStyles.input}
-                        placeholder="your@email.com"
-                        value={email}
-                        onChangeText={setEmail}
-                        keyboardType="email-address"
-                        autoCapitalize="none"
-                        placeholderTextColor={colors.gray}
-                    />
-                </View>
+                    <Text style={[type.caption, styles.roleLabel]}>I want to</Text>
+                    <Segmented value={role} onChange={setRole} options={ROLES} />
+                    {role === 'pitch_owner' ? (
+                        <Text style={[type.caption, styles.roleHint]}>You can add your pitches after logging in. The Kora team reviews each pitch before players can book it.</Text>
+                    ) : null}
+                    <View style={{ height: spacing.lg }} />
 
-                <View style={globalStyles.inputContainer}>
-                    <Text style={globalStyles.inputLabel}>Password</Text>
-                    <TextInput
-                        style={globalStyles.input}
-                        placeholder="Minimum 6 characters"
-                        value={password}
-                        onChangeText={setPassword}
-                        secureTextEntry
-                        placeholderTextColor={colors.gray}
-                    />
-                </View>
+                    <TextField label="Username" value={username} onChangeText={setUsername} placeholder="How players will see you" autoCapitalize="none" autoComplete="username" error={errors.username} />
+                    <TextField label="Email" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete="email" error={errors.email} />
+                    <TextField label="Password" value={password} onChangeText={setPassword} placeholder="At least 6 characters" secureTextEntry autoComplete="password-new" textContentType="newPassword" error={errors.password} helper="Longer is stronger — mix letters and numbers." />
 
-                <View style={globalStyles.inputContainer}>
-                    <Text style={globalStyles.inputLabel}>Role</Text>
-                    <TouchableOpacity 
-                        style={styles.pickerButton}
-                        onPress={() => setRoleModalVisible(true)}
-                    >
-                        <Text style={styles.pickerValue}>
-                            {USER_TYPES.find(r => r.value === userType)?.label}
-                        </Text>
-                        <Text style={styles.chevron}>▼</Text>
-                    </TouchableOpacity>
-                </View>
+                    <Button title="Create account" onPress={handleRegister} loading={loading} size="lg" style={{ marginTop: spacing.sm }} />
 
-                <Button title="Create Account" onPress={handleRegister} disabled={loading} style={{ marginTop: 20 }} />
-
-                <View style={styles.footer}>
-                    <Text style={globalStyles.caption}>Already have an account? </Text>
-                    <TouchableOpacity onPress={() => navigation.navigate('Login')}>
-                        <Text style={styles.link}>Login</Text>
-                    </TouchableOpacity>
-                </View>
-
-                <SelectionModal
-                    visible={roleModalVisible}
-                    title="Select Your Role"
-                    data={USER_TYPES}
-                    selectedValue={userType}
-                    onSelect={setUserType}
-                    onClose={() => setRoleModalVisible(false)}
-                />
-            </ScrollView>
+                    <View style={styles.footer}>
+                        <Text style={type.caption}>Already have an account? </Text>
+                        <Pressable onPress={() => navigation.navigate('Login')} hitSlop={10} accessibilityRole="link">
+                            <Text style={styles.link}>Log in</Text>
+                        </Pressable>
+                    </View>
+                </ScrollView>
+            </KeyboardAvoidingView>
         </SafeAreaView>
     );
 };
 
 const styles = StyleSheet.create({
-    header: {
-        marginBottom: 30,
-        alignItems: 'center',
-    },
-    pickerButton: {
-        height: 56,
-        backgroundColor: colors.surface,
-        borderRadius: 16,
-        paddingHorizontal: 18,
-        borderWidth: 1,
-        borderColor: colors.border,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-    },
-    pickerValue: {
-        fontSize: 17,
-        color: colors.text,
-    },
-    chevron: {
-        fontSize: 12,
-        color: colors.gray,
-    },
-    footer: {
-        flexDirection: 'row',
-        justifyContent: 'center',
-        marginTop: 30,
-        marginBottom: 20,
-    },
-    link: {
-        fontSize: 13,
-        fontWeight: '700',
-        color: colors.primary,
-    }
+    safe: { flex: 1, backgroundColor: colors.background },
+    scroll: { flexGrow: 1, justifyContent: 'center', padding: spacing.xl, maxWidth: 480, width: '100%', alignSelf: 'center' },
+    brand: { alignItems: 'center', marginBottom: spacing.xxl },
+    heading: { marginTop: spacing.lg, textAlign: 'center' },
+    sub: { color: colors.textSecondary, textAlign: 'center', marginTop: spacing.sm },
+    formError: { backgroundColor: colors.dangerSoft, borderRadius: 12, padding: spacing.md, marginBottom: spacing.lg },
+    roleLabel: { marginBottom: spacing.sm, color: colors.textSecondary },
+    roleHint: { marginTop: spacing.sm, color: colors.textTertiary },
+    footer: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: spacing.xl },
+    link: { fontSize: 14, fontWeight: '600', color: colors.primary },
 });
 
 export default RegisterScreen;

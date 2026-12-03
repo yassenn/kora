@@ -1,134 +1,73 @@
-import { StyleSheet, Dimensions } from 'react-native';
+// Compatibility layer: screens that still import { globalStyles, colors } get the new design tokens.
+// New code should import from '../theme' and the components in '../components/ui'.
+import { StyleSheet } from 'react-native';
+import { colors, spacing, radius, type, shadow } from '../theme';
 
-const { width } = Dimensions.get('window');
-
-export const colors = {
-  primary: '#007AFF', // Modern iOS Blue
-  secondary: '#5856D6', // Purple
-  success: '#34C759',
-  danger: '#FF3B30',
-  warning: '#FF9500',
-  background: '#F2F2F7', // Light gray background
-  surface: '#FFFFFF',
-  text: '#1C1C1E',
-  textSecondary: '#8E8E93',
-  white: '#FFFFFF',
-  gray: '#C7C7CC',
-  lightGray: '#E5E5EA',
-  border: '#D1D1D6',
-  overlay: 'rgba(0,0,0,0.5)',
-};
+export { colors };
 
 export const globalStyles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  content: {
-    padding: 24, // Increased padding from edges
-  },
-  title: {
-    fontSize: 32,
-    fontWeight: '800',
-    color: colors.text,
-    letterSpacing: 0.37,
-    marginBottom: 24,
-  },
-  card: {
-    backgroundColor: colors.white, // Standard cards are now white
-    borderRadius: 20,
-    paddingVertical: 18,
-    paddingHorizontal: 20,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.05)',
-  },
-  formCard: {
-    backgroundColor: colors.background, // Create Match still uses the block background
-    borderRadius: 20,
-    paddingVertical: 18,
-    paddingHorizontal: 20,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.05)',
-  },
-  input: {
-    height: 56, // Slightly taller for better touch target
-    backgroundColor: colors.surface,
-    borderRadius: 16,
-    paddingHorizontal: 18,
-    fontSize: 17,
-    color: colors.text,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  button: {
-    height: 58,
-    backgroundColor: colors.primary,
-    borderRadius: 18,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 24, // Ensure text isn't near button edges
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    elevation: 8,
-    marginVertical: 10,
-  },
-  buttonSecondary: {
-    height: 58,
-    backgroundColor: colors.surface,
-    borderRadius: 18,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 24,
-    borderWidth: 1.5,
-    borderColor: colors.primary,
-    marginVertical: 10,
-  },
-  buttonText: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.white,
-  },
-  buttonTextSecondary: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.primary,
-  },
-  centered: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: 24, // Ensure centered content doesn't hit edges
-  },
-  row: {
-    flexDirection: 'row',
-  },
-  justifyBetween: {
-    justifyContent: 'space-between',
-  },
-  alignCenter: {
-    alignItems: 'center',
-  },
-  justifyCenter: {
-    justifyContent: 'center',
-  },
-  caption: {
-    fontSize: 14,
-    color: colors.textSecondary,
-  },
-  badge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  badgeText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: colors.white,
-    letterSpacing: 0.5,
-  },
+    container: { flex: 1, backgroundColor: colors.background },
+    content: { padding: spacing.lg, paddingBottom: spacing.xxl },
+    title: { ...type.display, marginBottom: spacing.lg },
+    subtitle: { ...type.headline, marginBottom: spacing.sm },
+    body: type.body,
+    caption: type.caption,
+    card: {
+        backgroundColor: colors.surface,
+        borderRadius: radius.lg,
+        padding: spacing.lg,
+        marginBottom: spacing.md,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: colors.border,
+        ...shadow.card,
+    },
+    formCard: { marginBottom: spacing.lg },
+    inputContainer: { marginBottom: spacing.lg },
+    inputLabel: { ...type.caption, color: colors.text, fontWeight: '600', marginBottom: spacing.xs },
+    input: {
+        minHeight: 48,
+        backgroundColor: colors.surface,
+        borderRadius: radius.md,
+        paddingHorizontal: spacing.lg,
+        fontSize: 16,
+        color: colors.text,
+        borderWidth: 1,
+        borderColor: colors.borderStrong,
+    },
+    button: {
+        minHeight: 48,
+        backgroundColor: colors.primary,
+        borderRadius: radius.md,
+        justifyContent: 'center',
+        alignItems: 'center',
+        paddingHorizontal: spacing.xl,
+        marginVertical: spacing.sm,
+    },
+    buttonSecondary: {
+        minHeight: 48,
+        backgroundColor: colors.surface,
+        borderRadius: radius.md,
+        justifyContent: 'center',
+        alignItems: 'center',
+        paddingHorizontal: spacing.xl,
+        borderWidth: 1,
+        borderColor: colors.borderStrong,
+        marginVertical: spacing.sm,
+    },
+    buttonText: { fontSize: 16, fontWeight: '600', color: colors.textOnPrimary },
+    buttonTextSecondary: { fontSize: 16, fontWeight: '600', color: colors.text },
+    centered: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: spacing.xl },
+    row: { flexDirection: 'row', alignItems: 'center' },
+    justifyBetween: { justifyContent: 'space-between' },
+    alignCenter: { alignItems: 'center' },
+    justifyCenter: { justifyContent: 'center' },
+    badge: {
+        paddingHorizontal: spacing.sm,
+        paddingVertical: 3,
+        borderRadius: radius.pill,
+        justifyContent: 'center',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+    },
+    badgeText: { fontSize: 11, fontWeight: '700', color: colors.white, letterSpacing: 0.4 },
 });

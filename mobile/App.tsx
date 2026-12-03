@@ -1,38 +1,32 @@
-import React from 'react';
-import { StatusBar, useColorScheme, View, Text } from 'react-native';
+import React, { useEffect } from 'react';
+import { StatusBar } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AppNavigator from './src/navigation/AppNavigator';
 import { AuthProvider } from './src/context/AuthContext';
 import { FeedbackProvider } from './src/context/FeedbackContext';
+import { I18nProvider } from './src/i18n';
+import { colors, isDark } from './src/theme';
+import { getConfig } from './src/services/api';
+import { setFeeRule } from './src/utils/format';
 
 function App() {
-  const isDarkMode = useColorScheme() === 'dark';
+  // Pull the fee rule from the server so price previews always match what gets charged.
+  useEffect(() => {
+    getConfig()
+      .then((res: any) => res?.data && setFeeRule(res.data.fee_rate, res.data.fee_min))
+      .catch(() => {});
+  }, []);
 
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle={isDarkMode ? 'light-content' : 'dark-content'} />
-      <AuthProvider>
-        <FeedbackProvider>
-          <View style={{ flex: 1 }}>
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
+      <I18nProvider>
+        <AuthProvider>
+          <FeedbackProvider>
             <AppNavigator />
-            <View 
-              pointerEvents="none" 
-              style={{ 
-                position: 'absolute', 
-                bottom: 2, 
-                left: 0, 
-                right: 0, 
-                alignItems: 'center', 
-                zIndex: 9999 
-              }}
-            >
-              <Text style={{ color: '#8E8E93', fontSize: 10, opacity: 0.6 }}>
-                v0.0.1-schedule-grid-fix
-              </Text>
-            </View>
-          </View>
-        </FeedbackProvider>
-      </AuthProvider>
+          </FeedbackProvider>
+        </AuthProvider>
+      </I18nProvider>
     </SafeAreaProvider>
   );
 }

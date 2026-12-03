@@ -170,7 +170,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
     inviteButtonText: {
-        color: '#fff',
+        color: colors.textOnPrimary,
         fontWeight: '700',
         fontSize: 14,
     },

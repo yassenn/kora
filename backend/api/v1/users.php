@@ -27,6 +27,7 @@ try {
                 }
                 $stats = $user->getUserStats($user_id);
                 if ($stats) {
+                    $stats = (object)((array)$stats + (new Rating())->summary($user_id));
                     ApiResponse::success('User stats retrieved', $stats);
                 } else {
                     ApiResponse::error('Stats not found', 404);
@@ -58,8 +59,9 @@ try {
                         ApiResponse::validationError('Registration validation failed', $errors);
                     }
 
-                    // Validate enum for user_type
-                    Validator::validateEnum($data['user_type'], ['player', 'organizer', 'pitch_owner', 'admin'], 'user_type');
+                    // Self-registration can only pick player or pitch_owner. Owners' pitches still need admin approval.
+                    $data['user_type'] = $data['user_type'] ?? 'player';
+                    Validator::validateEnum($data['user_type'], ['player', 'pitch_owner'], 'user_type');
 
                     // Check if email already exists
                     if ($user->findUserByEmail($data['email'])) {
@@ -77,7 +79,7 @@ try {
                         'username' => $data['username'],
                         'email' => $data['email'],
                         'password' => $hashed_password,
-                        'user_type' => 'player' // Force player role for all self-registrations
+                        'user_type' => $data['user_type']
                     ];
 
                     if ($user->register($register_data)) {
@@ -96,7 +98,7 @@ try {
                     if ($logged_in_user) {
                         // Check if verified
                         if (!$logged_in_user->is_verified) {
-                            $otp = sprintf("%06d", mt_rand(1, 999999));
+                            $otp = sprintf("%06d", random_int(0, 999999));
                             $expiry = date('Y-m-d H:i:s', time() + 15 * 60);
                             $user->setVerificationCode($logged_in_user->id, $otp, $expiry);
                             
@@ -130,8 +132,10 @@ try {
                         $refreshTokenModel = new RefreshToken();
                         $refreshToken = $refreshTokenModel->create($logged_in_user->id);
 
-                        // Sanitize user object (remove password)
-                        unset($logged_in_user->password);
+                        // Never send secrets back (password hash, OTP, push token, lockout state)
+                        foreach (['password', 'verification_code', 'verification_expires_at', 'fcm_token', 'failed_attempts', 'lockout_until'] as $secret) {
+                            unset($logged_in_user->$secret);
+                        }
 
                         ApiResponse::success('Login successful', [
                             'user' => $logged_in_user,
@@ -164,7 +168,14 @@ try {
             }
 
             $decoded = requireBearerToken();
-            $data = json_decode(file_get_contents("php://input"), true);
+            $data = getJsonInput();
+
+            // Anyone can change their own app language.
+            if (isset($data['language']) && empty($data['user_type'])) {
+                Validator::validateEnum($data['language'], ['en', 'es', 'ca'], 'language');
+                $user->setLanguage($decoded->user_id, $data['language']);
+                ApiResponse::success('Language saved');
+            }
 
             if (empty($data['id']) || empty($data['user_type'])) {
                 ApiResponse::error('User ID and type are required', 400);
@@ -204,6 +215,6 @@ try {
             break;
     }
 } catch (Exception $e) {
-    ApiResponse::error('An unexpected error occurred: ' . $e->getMessage(), 500);
+    handleException($e);
 }
 ?>

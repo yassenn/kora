@@ -51,6 +51,6 @@ try {
             ApiResponse::error('Method not allowed', 405);
     }
 } catch (Exception $e) {
-    ApiResponse::error('An unexpected error occurred: ' . $e->getMessage(), 500);
+    handleException($e);
 }
 ?>

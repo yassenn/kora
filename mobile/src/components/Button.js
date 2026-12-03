@@ -1,26 +1,8 @@
+// Legacy entry point: older screens expect the button to carry its own vertical margin.
+// New screens import { Button } from './ui' (no outer margin; layout decides spacing).
 import React from 'react';
-import { TouchableOpacity, Text, StyleSheet } from 'react-native';
-import { globalStyles, colors } from '../utils/styles';
+import UIButton from './ui/Button';
 
-const Button = ({ title, onPress, disabled = false, variant = 'primary', style }) => {
-    const isPrimary = variant === 'primary';
-    
-    return (
-        <TouchableOpacity 
-            style={[
-                isPrimary ? globalStyles.button : globalStyles.buttonSecondary, 
-                disabled && { opacity: 0.5 },
-                style
-            ]} 
-            onPress={onPress}
-            disabled={disabled}
-            activeOpacity={0.7}
-        >
-            <Text style={isPrimary ? globalStyles.buttonText : globalStyles.buttonTextSecondary}>
-                {title}
-            </Text>
-        </TouchableOpacity>
-    );
-};
+const Button = ({ style, ...props }) => <UIButton {...props} style={[{ marginVertical: 8 }, style]} />;
 
 export default Button;

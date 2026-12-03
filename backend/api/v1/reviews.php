@@ -15,7 +15,7 @@ try {
         case 'GET':
             $pitch_id = $_GET['pitch_id'] ?? null;
             if (!$pitch_id) ApiResponse::error('pitch_id is required');
-            $result = $review->getPitchReviews($pitch_id);
+            $result = $review->getPitchReviews((int)$pitch_id);
             ApiResponse::success('Reviews retrieved', $result);
             break;
 
@@ -23,10 +23,11 @@ try {
             $decoded = requireBearerToken();
             $data = getJsonInput();
             
-            if (empty($data['pitch_id']) || empty($data['player_id']) || empty($data['rating'])) {
-                ApiResponse::error('pitch_id, player_id, and rating are required');
+            $data['player_id'] = $data['player_id'] ?? $decoded->user_id;
+            if (empty($data['pitch_id']) || !isset($data['rating'])) {
+                ApiResponse::validationError('pitch_id and rating are required');
             }
-            
+
             // Ensure player_id matches authenticated user
             if ($data['player_id'] != $decoded->user_id && $decoded->user_type !== 'admin') {
                 ApiResponse::error('Unauthorized: You can only post reviews as yourself', 403);
@@ -43,6 +44,6 @@ try {
             ApiResponse::error('Method not allowed', 405);
     }
 } catch (Exception $e) {
-    ApiResponse::error('An unexpected error occurred: ' . $e->getMessage(), 500);
+    handleException($e);
 }
 ?>

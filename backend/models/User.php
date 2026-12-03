@@ -80,14 +80,7 @@ class User {
         $this->db->query('SELECT * FROM users WHERE email = :email');
         $this->db->bind(':email', $email);
 
-        $row = $this->db->single();
-
-        // Check row
-        if ($this->db->rowCount() > 0) {
-            return true;
-        } else {
-            return false;
-        }
+        return (bool)$this->db->single();
     }
 
     // Find user by username
@@ -95,14 +88,7 @@ class User {
         $this->db->query('SELECT * FROM users WHERE username = :username');
         $this->db->bind(':username', $username);
 
-        $row = $this->db->single();
-
-        // Check row
-        if ($this->db->rowCount() > 0) {
-            return true;
-        } else {
-            return false;
-        }
+        return (bool)$this->db->single();
     }
 
     // Find user by ID
@@ -123,7 +109,7 @@ class User {
         if ($row) {
             // Check for active lockout
             if ($row->lockout_until && strtotime($row->lockout_until) > time()) {
-                throw new Exception("Account is temporarily locked. Please try again later.");
+                throw new DomainException("Too many wrong passwords. Your account is locked for 30 minutes.", 423);
             }
 
             if (password_verify($password, $row->password)) {
@@ -164,10 +150,11 @@ class User {
     // Get User Stats
     public function getUserStats($user_id) {
         $this->db->query('SELECT 
-            (SELECT COUNT(*) FROM match_players WHERE player_id = :user_id) as matches_played,
-            SUM(goals) as total_goals,
-            SUM(assists) as total_assists
-            FROM match_players WHERE player_id = :user_id');
+            COUNT(*) as matches_played,
+            COALESCE(SUM(mp.goals), 0) as total_goals,
+            COALESCE(SUM(mp.assists), 0) as total_assists
+            FROM match_players mp JOIN matches m ON m.id = mp.match_id
+            WHERE mp.player_id = :user_id AND m.status = \'completed\'');
         
         $this->db->bind(':user_id', $user_id);
         
@@ -285,5 +272,11 @@ class User {
         $this->db->bind(":query", "%" . $query . "%");
         return $this->db->resultSet();
     }
+
+    public function setLanguage($userId, $lang) {
+        $this->db->query('UPDATE users SET language = :l WHERE id = :id');
+        $this->db->bind(':l', $lang);
+        $this->db->bind(':id', (int)$userId);
+        return $this->db->execute();
+    }
 }
-?>

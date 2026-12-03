@@ -26,6 +26,6 @@ try {
     }
 
 } catch (Exception $e) {
-    ApiResponse::error('An unexpected error occurred: ' . $e->getMessage(), 500);
+    handleException($e);
 }
 ?>

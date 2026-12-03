@@ -1,3 +1,4 @@
+/* global localStorage */
 import { Platform } from 'react-native';
 
 const STORAGE_PREFIX = '@kora:';

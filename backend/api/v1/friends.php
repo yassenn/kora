@@ -45,8 +45,11 @@ try {
                     ApiResponse::error('Failed to accept request');
                 }
             } else {
-                // Handle decline logic if implemented in the model
-                ApiResponse::success('Friend request declined');
+                if ($friend->declineRequest($user_id, $data['friend_id'])) {
+                    ApiResponse::success('Friend request declined');
+                } else {
+                    ApiResponse::error('Failed to decline request', 500);
+                }
             }
             break;
 
@@ -54,6 +57,6 @@ try {
             ApiResponse::error('Method not allowed', 405);
     }
 } catch (Exception $e) {
-    ApiResponse::error('An unexpected error occurred: ' . $e->getMessage(), 500);
+    handleException($e);
 }
 ?>

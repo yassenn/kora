@@ -1,75 +1,109 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
-import { View, Text, Modal, StyleSheet, TouchableOpacity, Animated, Dimensions } from 'react-native';
-import { colors } from '../utils/styles';
+import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react';
+import { View, Text, Modal, StyleSheet, Pressable, Animated, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { colors, spacing, radius, type, shadow } from '../theme';
+import Icon from '../components/ui/Icon';
+import Button from '../components/ui/Button';
 
-const { width } = Dimensions.get('window');
+// Non-blocking toasts for status messages + an accessible confirm dialog.
+// Both work on web, where react-native's Alert.alert is a no-op.
 
-const FeedbackContext = createContext();
+const FeedbackContext = createContext(null);
+
+const TONE = {
+    success: { icon: 'check', fg: colors.success, bg: colors.successSoft },
+    error: { icon: 'warning', fg: colors.danger, bg: colors.dangerSoft },
+    warning: { icon: 'warning', fg: colors.warning, bg: colors.warningSoft },
+    info: { icon: 'info', fg: colors.info, bg: colors.infoSoft },
+};
 
 export const FeedbackProvider = ({ children }) => {
-    const [visible, setVisible] = useState(false);
-    const [config, setConfig] = useState({
-        title: '',
-        message: '',
-        type: 'success', // 'success', 'error', 'info'
-        onPress: null
-    });
+    const insets = useSafeAreaInsets();
+    const [toast, setToast] = useState(null);
+    const [dialog, setDialog] = useState(null);
+    const anim = useRef(new Animated.Value(0)).current;
+    const timer = useRef(null);
+    const useNative = Platform.OS !== 'web';
 
-    const showFeedback = useCallback((title, message, type = 'success', onPress = null) => {
-        setConfig({ title, message, type, onPress });
-        setVisible(true);
-    }, []);
+    const hideToast = useCallback(() => {
+        Animated.timing(anim, { toValue: 0, duration: 180, useNativeDriver: useNative }).start(() => setToast(null));
+    }, [anim, useNative]);
 
-    const hideFeedback = useCallback(() => {
-        setVisible(false);
-        if (config.onPress) {
-            config.onPress();
-        }
-    }, [config]);
+    const showFeedback = useCallback(
+        (title, message, kind = 'success', onDone = null) => {
+            clearTimeout(timer.current);
+            setToast({ title, message, kind });
+            Animated.timing(anim, { toValue: 1, duration: 220, useNativeDriver: useNative }).start();
+            timer.current = setTimeout(hideToast, kind === 'error' ? 5000 : 3000);
+            if (typeof onDone === 'function') onDone();
+        },
+        [anim, hideToast, useNative],
+    );
 
-    const getIcon = () => {
-        switch (config.type) {
-            case 'success': return '✅';
-            case 'error': return '❌';
-            case 'warning': return '⚠️';
-            default: return 'ℹ️';
-        }
+    useEffect(() => () => clearTimeout(timer.current), []);
+
+    const confirm = useCallback(
+        ({ title, message, confirmLabel = 'Confirm', cancelLabel = 'Cancel', destructive = false }) =>
+            new Promise((resolve) => setDialog({ title, message, confirmLabel, cancelLabel, destructive, resolve })),
+        [],
+    );
+
+    const closeDialog = (result) => {
+        if (dialog) dialog.resolve(result);
+        setDialog(null);
     };
 
-    const getColor = () => {
-        switch (config.type) {
-            case 'success': return colors.success;
-            case 'error': return colors.danger;
-            case 'warning': return colors.warning;
-            default: return colors.primary;
-        }
-    };
+    const tone = TONE[toast?.kind] || TONE.info;
 
     return (
-        <FeedbackContext.Provider value={{ showFeedback }}>
+        <FeedbackContext.Provider value={{ showFeedback, confirm }}>
             {children}
-            <Modal
-                transparent
-                visible={visible}
-                animationType="fade"
-                onRequestClose={hideFeedback}
-            >
-                <View style={styles.overlay}>
-                    <View style={styles.modalContainer}>
-                        <View style={[styles.iconContainer, { backgroundColor: getColor() + '15' }]}>
-                            <Text style={styles.iconText}>{getIcon()}</Text>
+
+            {toast ? (
+                <Animated.View
+                    pointerEvents="box-none"
+                    style={[
+                        styles.toastWrap,
+                        { top: insets.top + spacing.sm },
+                        {
+                            opacity: anim,
+                            transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [-20, 0] }) }],
+                        },
+                    ]}
+                >
+                    <Pressable
+                        onPress={hideToast}
+                        style={styles.toast}
+                        accessibilityRole="alert"
+                        accessibilityLiveRegion="polite"
+                        accessibilityHint="Tap to dismiss"
+                    >
+                        <View style={[styles.toastIcon, { backgroundColor: tone.bg }]}>
+                            <Icon name={tone.icon} size={14} color={tone.fg} />
                         </View>
-                        
-                        <Text style={styles.title}>{config.title}</Text>
-                        <Text style={styles.message}>{config.message}</Text>
-                        
-                        <TouchableOpacity 
-                            style={[styles.button, { backgroundColor: getColor() }]} 
-                            onPress={hideFeedback}
-                            activeOpacity={0.8}
-                        >
-                            <Text style={styles.buttonText}>Dismiss</Text>
-                        </TouchableOpacity>
+                        <View style={{ flex: 1 }}>
+                            {toast.title ? <Text style={type.bodyStrong}>{toast.title}</Text> : null}
+                            {toast.message ? <Text style={type.caption} numberOfLines={3}>{toast.message}</Text> : null}
+                        </View>
+                    </Pressable>
+                </Animated.View>
+            ) : null}
+
+            <Modal transparent visible={!!dialog} animationType="fade" onRequestClose={() => closeDialog(false)}>
+                <View style={styles.overlay}>
+                    <View style={styles.dialog} accessibilityViewIsModal>
+                        <Text style={[type.title, { marginBottom: spacing.sm }]} accessibilityRole="header">{dialog?.title}</Text>
+                        {dialog?.message ? <Text style={[type.body, { color: colors.textSecondary }]}>{dialog.message}</Text> : null}
+                        <View style={styles.dialogActions}>
+                            <Button title={dialog?.cancelLabel || 'Cancel'} variant="secondary" onPress={() => closeDialog(false)} style={{ flex: 1 }} />
+                            <View style={{ width: spacing.md }} />
+                            <Button
+                                title={dialog?.confirmLabel || 'Confirm'}
+                                variant={dialog?.destructive ? 'danger' : 'primary'}
+                                onPress={() => closeDialog(true)}
+                                style={{ flex: 1 }}
+                            />
+                        </View>
                     </View>
                 </View>
             </Modal>
@@ -78,73 +112,27 @@ export const FeedbackProvider = ({ children }) => {
 };
 
 export const useFeedback = () => {
-    const context = useContext(FeedbackContext);
-    if (!context) {
-        throw new Error('useFeedback must be used within a FeedbackProvider');
-    }
-    return context;
+    const ctx = useContext(FeedbackContext);
+    if (!ctx) throw new Error('useFeedback must be used within a FeedbackProvider');
+    return ctx;
 };
 
 const styles = StyleSheet.create({
-    overlay: {
-        flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.5)',
-        justifyContent: 'center',
-        alignItems: 'center',
-        padding: 30,
-    },
-    modalContainer: {
+    toastWrap: { position: 'absolute', left: spacing.lg, right: spacing.lg, zIndex: 1000, alignItems: 'center' },
+    toast: {
         width: '100%',
+        maxWidth: 480,
+        flexDirection: 'row',
+        alignItems: 'center',
         backgroundColor: colors.surface,
-        borderRadius: 28,
-        padding: 30,
-        alignItems: 'center',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: 0.2,
-        shadowRadius: 15,
-        elevation: 10,
+        borderRadius: radius.lg,
+        padding: spacing.md,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: colors.border,
+        ...shadow.raised,
     },
-    iconContainer: {
-        width: 80,
-        height: 80,
-        borderRadius: 40,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: 20,
-    },
-    iconText: {
-        fontSize: 32,
-    },
-    title: {
-        fontSize: 22,
-        fontWeight: '800',
-        color: colors.text,
-        marginBottom: 10,
-        textAlign: 'center',
-    },
-    message: {
-        fontSize: 16,
-        color: colors.textSecondary,
-        textAlign: 'center',
-        lineHeight: 22,
-        marginBottom: 30,
-    },
-    button: {
-        width: '100%',
-        height: 56,
-        borderRadius: 18,
-        justifyContent: 'center',
-        alignItems: 'center',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.1,
-        shadowRadius: 5,
-        elevation: 3,
-    },
-    buttonText: {
-        fontSize: 17,
-        fontWeight: '700',
-        color: colors.white,
-    }
+    toastIcon: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginRight: spacing.md },
+    overlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'center', alignItems: 'center', padding: spacing.xl },
+    dialog: { width: '100%', maxWidth: 420, backgroundColor: colors.surface, borderRadius: radius.xl, padding: spacing.xl, ...shadow.raised },
+    dialogActions: { flexDirection: 'row', marginTop: spacing.xl },
 });

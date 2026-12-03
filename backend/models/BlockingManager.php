@@ -9,8 +9,7 @@ class BlockingManager {
     public function isIpBlocked($ip) {
         $this->db->query('SELECT id FROM blocked_ips WHERE ip_address = :ip');
         $this->db->bind(':ip', $ip);
-        $this->db->single();
-        return $this->db->rowCount() > 0;
+        return (bool)$this->db->single();
     }
 
     public function blockIp($ip, $reason = '', $admin_id = null) {

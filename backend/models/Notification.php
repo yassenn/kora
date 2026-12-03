@@ -18,7 +18,7 @@ class Notification {
         return $this->db->single();
     }
 
-    public function addNotification($user_id, $message) {
+    public function addNotification($user_id, $message, $title = 'Kora', $data = ['type' => 'general']) {
         $this->db->query('INSERT INTO notifications (user_id, message) VALUES (:user_id, :message)');
         $this->db->bind(':user_id', $user_id);
         $this->db->bind(':message', $message);
@@ -32,9 +32,9 @@ class Notification {
                 $notificationManager = new NotificationManager();
                 $notificationManager->sendPushNotification(
                     $fcmToken,
-                    'New Notification',
+                    $title,
                     $message,
-                    ['type' => 'general']
+                    array_map('strval', $data)
                 );
             }
             return true;

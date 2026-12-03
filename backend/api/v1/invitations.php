@@ -17,7 +17,7 @@ try {
     switch ($method) {
         case 'GET':
             if (isset($_GET['match_id'])) {
-                $match_id = $_GET['match_id'];
+                $match_id = (int)$_GET['match_id'];
                 
                 // Fetch invitations first to check involvement
                 $result = $invitation->getMatchInvitations($match_id);
@@ -67,11 +67,8 @@ try {
             // Force inviter_id to be the authenticated user
             $data['inviter_id'] = $decoded->user_id;
 
-            if ($invitation->createInvitation($data)) {
-                ApiResponse::success('Invitation sent successfully');
-            } else {
-                ApiResponse::error('Creation failed');
-            }
+            $invitation->createInvitation($data);
+            ApiResponse::success('Invitation sent successfully');
             break;
 
         case 'PATCH':
@@ -80,7 +77,7 @@ try {
                 ApiResponse::error('ID and status are required');
             }
             
-            Validator::validateEnum($data['status'], ['pending', 'accepted', 'declined'], 'status');
+            Validator::validateEnum($data['status'], ['accepted', 'declined'], 'status');
 
             $existing_invitation = $invitation->getInvitationById($data['id']);
             if (!$existing_invitation) {
@@ -92,17 +89,14 @@ try {
                 ApiResponse::error('Unauthorized to update this invitation', 403);
             }
 
-            if ($invitation->updateStatus($data['id'], $data['status'])) {
-                ApiResponse::success('Invitation status updated');
-            } else {
-                ApiResponse::error('Update failed');
-            }
+            $invitation->respond($existing_invitation, $data['status']);
+            ApiResponse::success($data['status'] === 'accepted' ? 'You’re in! See you on the pitch.' : 'Invite declined');
             break;
 
         default:
             ApiResponse::error('Method not allowed', 405);
     }
 } catch (Exception $e) {
-    ApiResponse::error('An unexpected error occurred: ' . $e->getMessage(), 500);
+    handleException($e);
 }
 ?>

@@ -1,47 +1,30 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { colors } from '../utils/styles';
+import Svg, { Rect, Path } from 'react-native-svg';
+import { colors } from '../theme';
 
-const Logo = ({ size = 100 }) => {
-    const fontSize = size * 0.4;
-    
-    return (
-        <View style={[styles.container, { width: size, height: size, borderRadius: size * 0.22 }]}>
-            <View style={[styles.innerCircle, { width: size * 0.7, height: size * 0.7, borderRadius: size * 0.35 }]}>
-                <Text style={[styles.kText, { fontSize }]}>K</Text>
-            </View>
-            <Text style={styles.ballIcon}>⚽</Text>
-        </View>
-    );
-};
+// Kora mark: a ball split into two halves (two teams, one shared cost). See the "Kora logo" design canvas.
+// Same geometry as the app icons in ios/ and android/res, on a 100×100 grid.
+export const LogoMark = ({ size = 64, tile = '#12805C', left = '#FFFFFF', right = '#F5B700' }) => (
+    <Svg width={size} height={size} viewBox="0 0 100 100">
+        <Rect width="100" height="100" rx="24" fill={tile} />
+        <Path d="M47 21 A29 29 0 0 0 47 79 Z" fill={left} />
+        <Path d="M53 21 A29 29 0 0 1 53 79 Z" fill={right} />
+    </Svg>
+);
+
+const Logo = ({ size = 64, withWordmark = false }) => (
+    <View style={styles.row} accessibilityRole="image" accessibilityLabel="Kora">
+        <LogoMark size={size} />
+        {withWordmark ? (
+            <Text style={[styles.word, { fontSize: size * 0.9, lineHeight: size, marginLeft: size * 0.2, letterSpacing: -size * 0.05 }]}>kora</Text>
+        ) : null}
+    </View>
+);
 
 const styles = StyleSheet.create({
-    container: {
-        backgroundColor: colors.primary,
-        justifyContent: 'center',
-        alignItems: 'center',
-        shadowColor: colors.primary,
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 8,
-        elevation: 5,
-    },
-    innerCircle: {
-        borderWidth: 2,
-        borderColor: 'rgba(255,255,255,0.4)',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    kText: {
-        color: colors.white,
-        fontWeight: '900',
-    },
-    ballIcon: {
-        position: 'absolute',
-        bottom: -5,
-        right: -5,
-        fontSize: 20,
-    }
+    row: { flexDirection: 'row', alignItems: 'center' },
+    word: { color: colors.primaryDeep, fontWeight: '800' },
 });
 
 export default Logo;

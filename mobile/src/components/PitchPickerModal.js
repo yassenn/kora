@@ -58,7 +58,7 @@ const PitchPickerModal = ({ visible, onClose, onSelectPitch, selectedValue }) =>
                     </Text>
                     <Text style={globalStyles.caption}>{item.location}</Text>
                     <Text style={[styles.price, isSelected && styles.selectedText]}>
-                        ${item.price_per_hour}/hr
+                        €{item.price_per_hour}/hr
                     </Text>
                 </View>
                 {isSelected && <Text style={styles.checkIcon}>✓</Text>}

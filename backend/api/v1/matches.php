@@ -1,7 +1,6 @@
 <?php
 require_once '../../core/initialize.php';
 
-// Rate Limiting: Max 60 requests per minute
 $ip = $_SERVER['REMOTE_ADDR'];
 if (!RateLimiter::check($_SERVER['SCRIPT_NAME'] . "_$ip", 60, 60)) {
     ApiResponse::error('Too many requests. Please try again later.', 429);
@@ -11,175 +10,166 @@ $match = new SoccerMatch();
 $method = $_SERVER['REQUEST_METHOD'];
 
 try {
-    // Route based on request method
+    $match->runMaintenance();
+    $viewer = validateBearerToken();
+    $viewerId = $viewer ? (int)$viewer->user_id : null;
+    $isAdmin = $viewer && $viewer->user_type === 'admin';
+
     switch ($method) {
         case 'GET':
-            if (isset($_GET['all'])) { 
-                requireBearerToken(); // Sensitive list
-                $result = $match->getMatches(); 
-                ApiResponse::success('All matches retrieved', $result); 
+            if (isset($_GET['all'])) {
+                // Admins: every upcoming game. Pitch owners: games on their own pitches.
+                $decoded = requireBearerToken();
+                if ($decoded->user_type === 'admin') {
+                    ApiResponse::success('All matches retrieved', $match->getMatches());
+                } elseif ($decoded->user_type === 'pitch_owner') {
+                    ApiResponse::success('Matches on your pitches', $match->getMatchesForOwner($decoded->user_id));
+                }
+                ApiResponse::error('Not allowed', 403);
             } elseif (isset($_GET['id'])) {
                 $match_id = intval($_GET['id']);
-                if ($match_id <= 0) {
-                    ApiResponse::validationError('Invalid match ID');
+                $row = $match_id > 0 ? $match->getMatchById($match_id) : null;
+                if (!$row || !$match->canView($row, $viewerId, $isAdmin)) {
+                    ApiResponse::error('Game not found', 404);
                 }
-                $match_data = $match->getMatchById($match_id);
-                if ($match_data) {
-                    $match_data->players = $match->getMatchPlayers($match_id);
-                    ApiResponse::success('Match retrieved', $match_data);
-                } else {
-                    ApiResponse::error('Match not found', 404);
+                $row->capacity = SoccerMatch::capacity($row->match_size);
+                $row->players = $match->getMatchPlayers($match_id);
+                $row->min_players = (int)($row->min_players ?: $row->capacity);
+                $booking = (new Booking())->getForMatch($match_id);
+                $row->booking = $booking ? [
+                    'pitch_cost' => (float)$booking->pitch_cost,
+                    'fee' => (float)$booking->fee,
+                    'total' => (float)$booking->total,
+                    'per_player' => (float)$booking->per_player,
+                    'expected_per_player' => Booking::effectivePerPlayer($booking, count($row->players), $row->min_players),
+                    'status' => $booking->status,
+                ] : null;
+                $row->waitlist_count = $match->waitlistCount($match_id);
+                $row->my_waitlist_position = $viewerId ? $match->waitlistPosition($match_id, $viewerId) : null;
+                if ($viewerId) {
+                    $pay = (new Booking())->getPayment($match_id, $viewerId);
+                    $row->my_payment = $pay ? ['status' => $pay->status, 'amount' => (float)$pay->amount, 'refunded' => (float)$pay->refunded] : null;
                 }
+                $row->can_chat = $viewerId ? $match->canChat($row, $viewerId, $isAdmin) : false;
+                unset($row->pitch_owner_id);
+                ApiResponse::success('Match retrieved', $row);
             } elseif (isset($_GET['upcoming_for_user_id'])) {
                 $decoded = requireBearerToken();
                 $user_id = intval($_GET['upcoming_for_user_id']);
-                
-                if ($user_id !== $decoded->user_id && $decoded->user_type !== 'admin') {
+                if ($user_id !== (int)$decoded->user_id && $decoded->user_type !== 'admin') {
                     ApiResponse::error('Unauthorized access to upcoming matches', 403);
                 }
-
-                $result = $match->getUserUpcomingMatches($user_id);
-                ApiResponse::success('Upcoming matches retrieved', $result);
-            } elseif (isset($_GET['check_availability']) && isset($_GET['pitch_id']) && isset($_GET['date'])) {
-                $result = $match->getOccupiedSlots($_GET['pitch_id'], $_GET['date']);
-                ApiResponse::success('Occupied slots retrieved', $result);
+                ApiResponse::success('Upcoming matches retrieved', $match->getUserUpcomingMatches($user_id));
+            } elseif (isset($_GET['recent_for_user_id'])) {
+                $decoded = requireBearerToken();
+                if ((int)$_GET['recent_for_user_id'] !== (int)$decoded->user_id && $decoded->user_type !== 'admin') {
+                    ApiResponse::error('Not allowed', 403);
+                }
+                ApiResponse::success('Recent games retrieved', $match->getUserRecentCompleted((int)$_GET['recent_for_user_id']));
+            } elseif (isset($_GET['check_availability'], $_GET['pitch_id'], $_GET['date'])) {
+                ApiResponse::success('Occupied slots retrieved', $match->getOccupiedSlots(intval($_GET['pitch_id']), $_GET['date']));
             } else {
-                $result = $match->getPublicMatches();
-                ApiResponse::success('Matches retrieved', $result);
+                ApiResponse::success('Matches retrieved', $match->getPublicMatches($_GET));
             }
             break;
 
         case 'POST':
             $decoded = requireBearerToken();
             $data = getJsonInput();
-
-            // Validate data
+            // The organizer is always the signed-in user, whatever the client sent.
+            $data['creator_id'] = (int)$decoded->user_id;
             $errors = $match->getCreationErrors($data);
-            if (!empty($errors)) {
-                ApiResponse::validationError('Match creation validation failed', $errors);
+            if ($errors) {
+                ApiResponse::validationError('Please fix the highlighted fields', $errors);
             }
-
-            // Validate enums
-            Validator::validateEnum($data['match_type'], ['public', 'private'], 'match_type');
-            Validator::validateEnum($data['match_size'], ['5v5', '6v6', '7v7', '8v8', '9v9', '11v11'], 'match_size');
-
-            // Ensure creator_id matches authenticated user
-            $data['creator_id'] = $decoded->user_id;
-
-            if ($match->createMatch($data)) {
-                ApiResponse::success('Match created successfully');
-            } else {
-                ApiResponse::error('Match creation failed', 500);
-            }
+            $newId = $match->createMatch($data);
+            ApiResponse::success('Match created successfully', ['id' => $newId]);
             break;
 
         case 'PUT':
             $decoded = requireBearerToken();
             $data = getJsonInput();
-            
-            if (isset($data['type']) && $data['type'] == 'update_stats') {
-                if (empty($data['match_id']) || empty($data['player_id']) || !isset($data['goals']) || !isset($data['assists'])) {
-                    ApiResponse::validationError('match_id, player_id, goals, and assists are required');
-                }
-                
-                // Only admin or match creator can update stats
-                $existing_match = $match->getMatchById($data['match_id']);
-                if (!$existing_match || ($existing_match->creator_id != $decoded->user_id && $decoded->user_type !== 'admin')) {
-                    ApiResponse::error('Unauthorized to update stats for this match', 403);
-                }
-                
-                if ($match->updatePlayerStats($data)) {
-                    ApiResponse::success('Player stats updated successfully');
-                } else {
-                    ApiResponse::error('Player stats update failed', 500);
-                }
-            } else {
-                // General match update
-                if (empty($data['id'])) {
-                    ApiResponse::validationError('Match ID is required');
-                }
-                
-                // Authorization: check if user is the creator
-                $existing_match = $match->getMatchById($data['id']);
-                if (!$existing_match || ($existing_match->creator_id != $decoded->user_id && $decoded->user_type !== 'admin')) {
-                    ApiResponse::error('Unauthorized to update this match', 403);
-                }
+            $isAdmin = $decoded->user_type === 'admin';
 
-                if (isset($data['match_type'])) Validator::validateEnum($data['match_type'], ['public', 'private'], 'match_type');
-                if (isset($data['match_size'])) Validator::validateEnum($data['match_size'], ['5v5', '6v6', '7v7', '8v8', '9v9', '11v11'], 'match_size');
-                if (isset($data['status'])) Validator::validateEnum($data['status'], ['scheduled', 'completed', 'cancelled'], 'status');
-
-                if ($match->updateMatch($data['id'], $data)) {
-                    ApiResponse::success('Match updated successfully');
-                } else {
-                    ApiResponse::error('Match update failed', 500);
+            if (($data['type'] ?? null) === 'update_stats') {
+                if (empty($data['match_id']) || empty($data['player_id']) || !isset($data['goals'], $data['assists'])) {
+                    ApiResponse::validationError('match_id, player_id, goals and assists are required');
                 }
+                $existing = $match->getMatchById($data['match_id']);
+                if (!$existing || ((int)$existing->creator_id !== (int)$decoded->user_id && !$isAdmin)) {
+                    ApiResponse::error('Only the organizer can record stats for this game', 403);
+                }
+                if ($existing->status !== 'completed' && !$isAdmin) {
+                    throw new DomainException('Stats can be recorded once the game has finished.');
+                }
+                $match->updatePlayerStats($data);
+                ApiResponse::success('Player stats updated');
             }
+
+            if (empty($data['id'])) {
+                ApiResponse::validationError('Match ID is required');
+            }
+            $existing = $match->getMatchById($data['id']);
+            if (!$existing || ((int)$existing->creator_id !== (int)$decoded->user_id && !$isAdmin)) {
+                ApiResponse::error('Only the organizer can change this game', 403);
+            }
+            $match->updateMatch($existing, $data, $isAdmin);
+            ApiResponse::success('Match updated successfully');
             break;
 
         case 'PATCH':
             $decoded = requireBearerToken();
             $data = getJsonInput();
-
-            if (empty($data['match_id']) || empty($data['player_id'])) {
-                ApiResponse::validationError('match_id and player_id are required');
+            if (empty($data['match_id'])) {
+                ApiResponse::validationError('match_id is required');
             }
-            
-            // Ensure player joining is the authenticated user
-            if ($data['player_id'] != $decoded->user_id && $decoded->user_type !== 'admin') {
-                ApiResponse::error('Unauthorized: You can only join for yourself', 403);
+            $data['player_id'] = $data['player_id'] ?? $decoded->user_id;
+            if ((int)$data['player_id'] !== (int)$decoded->user_id && $decoded->user_type !== 'admin') {
+                ApiResponse::error('You can only join a game yourself', 403);
             }
-
-            if ($match->joinMatch($data)) {
-                ApiResponse::success('Player joined match successfully');
-            } else {
-                ApiResponse::error('Could not join match', 500);
+            unset($data['from_waitlist']);
+            if (!empty($data['waitlist'])) {
+                $pos = $match->joinWaitlist($data['match_id'], $data['player_id']);
+                ApiResponse::success("You're #$pos on the waitlist. We'll add you automatically if a spot opens.", ['position' => $pos]);
             }
+            $match->joinMatch($data);
+            ApiResponse::success('Player joined match successfully');
             break;
 
         case 'DELETE':
             $decoded = requireBearerToken();
             $data = getJsonInput();
-            
             $match_id = $data['id'] ?? $data['match_id'] ?? $_GET['id'] ?? $_GET['match_id'] ?? null;
             $player_id = $data['player_id'] ?? $_GET['player_id'] ?? null;
-
             if (!$match_id) {
                 ApiResponse::validationError('match_id is required');
             }
 
             if ($player_id) {
-                // Leave match: Ensure player leaving is the authenticated user
-                if ($player_id != $decoded->user_id && $decoded->user_type !== 'admin') {
-                    ApiResponse::error('Unauthorized: You can only leave for yourself', 403);
+                if ((int)$player_id !== (int)$decoded->user_id && $decoded->user_type !== 'admin') {
+                    ApiResponse::error('You can only leave a game yourself', 403);
                 }
-
-                if ($match->leaveMatch($match_id, $player_id)) {
-                    ApiResponse::success('Player left match successfully');
-                } else {
-                    ApiResponse::error('Could not leave match', 500);
+                if (!empty($data['waitlist']) || !empty($_GET['waitlist'])) {
+                    $match->removeFromWaitlist($match_id, $player_id);
+                    ApiResponse::success('Removed from the waitlist');
                 }
-            } else {
-                // Delete match entirely: Ensure user is the creator
-                $existing_match = $match->getMatchById($match_id);
-                if (!$existing_match || ($existing_match->creator_id != $decoded->user_id && $decoded->user_type !== 'admin')) {
-                    ApiResponse::error('Unauthorized to delete this match', 403);
-                }
-
-                if ($match->deleteMatch($match_id)) {
-                    ApiResponse::success('Match deleted successfully');
-                } else {
-                    ApiResponse::error('Match deletion failed', 500);
-                }
+                $res = $match->leaveMatch($match_id, $player_id);
+                ApiResponse::success(is_array($res) && !$res['refunded']
+                    ? 'You left the game. The game was already confirmed, so your share is only refunded if someone takes your spot.'
+                    : 'You left the game. You won’t be charged.', $res);
             }
+
+            $existing = $match->getMatchById($match_id);
+            if (!$existing || ((int)$existing->creator_id !== (int)$decoded->user_id && $decoded->user_type !== 'admin')) {
+                ApiResponse::error('Only the organizer can delete this game', 403);
+            }
+            $match->deleteMatch($match_id);
+            ApiResponse::success('Match deleted successfully');
             break;
-        
+
         default:
             ApiResponse::error('Method not allowed', 405);
-            break;
-
     }
 } catch (Exception $e) {
-    ApiResponse::error('An unexpected error occurred: ' . $e->getMessage(), 500);
+    handleException($e);
 }
-?>

@@ -38,7 +38,9 @@ try {
             $refreshToken = $refreshTokenModel->create($verified_user->id);
 
             // Sanitize user object
-            unset($verified_user->password);
+            foreach (['password', 'verification_code', 'verification_expires_at', 'fcm_token', 'failed_attempts', 'lockout_until'] as $secret) {
+                unset($verified_user->$secret);
+            }
             unset($verified_user->verification_code);
             unset($verified_user->verification_expires_at);
 
@@ -55,5 +57,5 @@ try {
     }
 
 } catch (Exception $e) {
-    ApiResponse::error('An unexpected error occurred: ' . $e->getMessage(), 500);
+    handleException($e);
 }

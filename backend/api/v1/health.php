@@ -30,8 +30,8 @@ try {
         'environment' => getenv('APP_ENV') ?: 'development',
         'services' => [
             'database' => 'error'
-        ],
-        'error' => $e->getMessage()
+        ]
     ];
+    error_log('[Kora] health check failed: ' . $e->getMessage());
     ApiResponse::error('Service unhealthy', 503);
 }

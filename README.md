@@ -1,5 +1,17 @@
 # Kora - Football Match Organization App
 
+## Setup after the Nov 2026 update
+
+1. **Database:** run `backend/database/2026_11_roadmap.sql` once (bookings, payments, waitlist, chat, recurring games, blocked hours, ratings). Also run `backend/database/2026_11_login_lockout.sql`. If it says "Duplicate column", your database already has those columns and you can ignore it.
+2. **Cron:** `0-59/5 * * * * php /path/to/backend/cron/run.php`. It completes and settles finished games, cancels games that didn't fill, books recurring games and sends reminders.
+3. **backend/.env:** `PAYMENT_PROVIDER=mock` (switch to `stripe` once `core/StripePaymentProvider.php` is implemented), `FILL_DEADLINE_HOURS=3`, `APP_TIMEZONE=Europe/Madrid`, `PUBLIC_BASE_URL`, `WEB_APP_URL`, and `CORS_ALLOWED_ORIGIN=<exact web origin>`. The web app sends cookies, so `*` blocks web logins.
+4. **Web hosting:** serve `mobile/dist` with a fallback to `index.html`, so deep links like `/match/12` work. `backend/uploads/` must be writable and must never execute PHP (an `.htaccess` file is included).
+5. **Mobile deps:** `cd mobile && npm install`. Unused packages were removed from package.json. Photo upload and "Near me" in the phone app also need `react-native-image-picker` and `@react-native-community/geolocation`. On the web they work already.
+6. **Tests:** `php backend/tests/run.php` (API scenarios on SQLite, no MySQL needed) and `cd mobile && npx jest`.
+
+**Money rule:** the pitch price plus Kora's fee (10%, minimum 5 €) is split over the organiser's minimum number of players. Each player's share is held when they join and charged once the game reaches that minimum. If the game doesn't fill by the deadline, every hold is released. After the game, anything collected above the total is refunded evenly.
+
+
 Kora is a comprehensive football match organization mobile application that enables users to discover, create, and join football matches, manage pitches, and track player statistics. It features a React Native frontend for iOS/Android and a PHP backend with a MySQL database.
 
 ## Table of Contents
@@ -46,7 +58,8 @@ kora/
 │   ├── core/                       # Core utilities (auth, response)
 │   └── database.php                # Database connection
 ├── kickoff_db.sql                  # Database schema
-└── API_GUIDE.txt                   # Detailed API documentation
+├── docs/                           # Guides (API, FCM, production, plans)
+├── scripts/                        # One-off scripts (endpoint checks, server setup)
 ```
 
 ---
@@ -461,7 +474,7 @@ See `kickoff_db.sql` for complete schema and relationships.
 | `backend/core/auth.php` | Bearer token validation middleware |
 | `backend/core/response.php` | Standardized API response helper class |
 | `kickoff_db.sql` | Database schema and initial data |
-| `API_GUIDE.txt` | Detailed API endpoint documentation |
+| `docs/API_GUIDE.txt` | Detailed API endpoint documentation |
 
 ### Development Conventions
 

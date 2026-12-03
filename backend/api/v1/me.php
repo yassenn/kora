@@ -11,7 +11,9 @@ if (!$userData) {
 }
 
 // Sanitize
-unset($userData->password);
+foreach (['password', 'verification_code', 'verification_expires_at', 'fcm_token'] as $secret) {
+    unset($userData->$secret);
+}
 
 ApiResponse::success('User profile retrieved', [
     'user' => $userData

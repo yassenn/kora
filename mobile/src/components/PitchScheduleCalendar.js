@@ -90,7 +90,7 @@ const PitchScheduleCalendar = ({ pitches, matches }) => {
                     <Text style={styles.legendText}>Booked</Text>
                 </View>
                 <View style={styles.legendItem}>
-                    <View style={[styles.legendBox, { backgroundColor: colors.white, borderStyle: 'dashed' }]} />
+                    <View style={[styles.legendBox, { backgroundColor: colors.surface, borderStyle: 'dashed' }]} />
                     <Text style={styles.legendText}>Available</Text>
                 </View>
                 <View style={styles.legendItem}>
@@ -176,7 +176,7 @@ const PitchScheduleCalendar = ({ pitches, matches }) => {
 
 const styles = StyleSheet.create({
     container: {
-        backgroundColor: colors.white,
+        backgroundColor: colors.surface,
         borderRadius: 20,
         overflow: 'hidden',
         borderWidth: 1,
@@ -206,7 +206,7 @@ const styles = StyleSheet.create({
         color: colors.textSecondary,
     },
     activePitchTabText: {
-        color: colors.white,
+        color: colors.textOnPrimary,
     },
     legend: {
         flexDirection: 'row',
@@ -302,7 +302,7 @@ const styles = StyleSheet.create({
         borderRightColor: colors.lightGray,
         borderBottomWidth: 1,
         borderBottomColor: colors.lightGray,
-        backgroundColor: colors.white,
+        backgroundColor: colors.surface,
     },
     closedSlot: {
         backgroundColor: colors.lightGray,
@@ -317,13 +317,13 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     matchText: {
-        color: colors.white,
+        color: colors.textOnPrimary,
         fontSize: 10,
         fontWeight: '800',
         textAlign: 'center',
     },
     matchStatus: {
-        color: colors.white,
+        color: colors.textOnPrimary,
         fontSize: 8,
         textAlign: 'center',
         opacity: 0.9,
